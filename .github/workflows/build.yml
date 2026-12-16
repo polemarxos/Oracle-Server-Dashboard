@@ -1,0 +1,89 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Create a release for the current <Version> (if it has none yet)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Tests
+        run: dotnet test tests/ServerDashboard.Tests/ServerDashboard.Tests.vbproj -c Release
+
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = ([xml](Get-Content "ServerDashboard/ServerDashboard.vbproj")).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Publish
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $common = @("ServerDashboard/ServerDashboard.vbproj", "-c", "Release", "-r", "win-x64", "-p:PublishSingleFile=true",
+                      "-p:Version=$v", "-p:AssemblyVersion=$v.0", "-p:FileVersion=$v.0")
+          dotnet restore ServerDashboard/ServerDashboard.vbproj -r win-x64 --locked-mode
+          dotnet publish @common --self-contained false -o out/fd
+          dotnet publish @common --self-contained true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o out/sc
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item out/fd/ServerDashboard.exe dist/ServerDashboard.exe
+          Copy-Item out/sc/ServerDashboard.exe dist/ServerDashboard-standalone.exe
+          Compress-Archive -Path dist/ServerDashboard.exe, README.md, CHANGELOG.md -DestinationPath dist/ServerDashboard-win-x64.zip
+          Push-Location dist
+          Get-ChildItem -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content -Encoding ascii SHA256SUMS.txt
+          Pop-Location
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ServerDashboard-${{ steps.ver.outputs.version }}
+          path: dist/*
+
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.create_release))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ServerDashboard-${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Release if this version has none yet
+        run: |
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "Release $VERSION already exists, nothing to do."
+            exit 0
+          fi
+          # Release text = this version's section of CHANGELOG.md
+          awk -v v="$VERSION" '$0 ~ "^## "v"( |$)" {f=1; next} /^## / {f=0} f' CHANGELOG.md > notes.md
+          printf '\n**Λήψη:** `ServerDashboard.exe` (χρειάζεται .NET 10 Desktop Runtime) ή `ServerDashboard-standalone.exe` (χωρίς εγκατάσταση .NET).\n' >> notes.md
+          gh release create "$VERSION" dist/* --title "Server Dashboard $VERSION" --notes-file notes.md --target "$GITHUB_SHA" --draft
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name==\"$VERSION\") | .id")
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false >/dev/null
+          echo "Released $VERSION"

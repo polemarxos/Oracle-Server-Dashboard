@@ -1,0 +1,286 @@
+Option Strict On
+
+Imports System.IO
+Imports ServerDashboard.Tests.Core
+Imports Xunit
+
+Public Class ParserTests
+
+    Friend Const Sample As String =
+"##STAT
+cpu  1000 0 500 8000 500 0 0 0 0 0
+cpu0 500 0 250 4000 250 0 0 0 0 0
+cpu1 500 0 250 4000 250 0 0 0 0 0
+##MEM
+MemTotal:       24000000 kB
+MemAvailable:    6000000 kB
+SwapTotal:             0 kB
+SwapFree:              0 kB
+##UP
+93784.55 180000.00
+##LOAD
+0.52 0.40 0.31 1/234 5678
+##DF
+Filesystem      1-blocks       Used  Available Capacity Mounted on
+/dev/sda1    50000000000 45000000000 5000000000      90% /
+/dev/sda1    50000000000 45000000000 5000000000      90% /var/snap/x
+/dev/sda15     104857600    6291456   98566144       7% /boot/efi
+/dev/sdb1    10000000000 1000000000 9000000000      10% /mnt/my data
+##NET
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 999999 10 0 0 0 0 0 0 999999 10 0 0 0 0 0 0
+  ens3: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0
+docker0:500 5 0 0 0 0 0 0 100 1 0 0 0 0 0 0
+##HOST
+oracle-box
+6.8.0-1015-oracle
+##OS
+Ubuntu 24.04.1 LTS
+##FAILED
+nginx.service loaded failed failed A high performance web server
+##END
+"
+
+    <Fact>
+    Public Sub Parses_all_sections()
+        Dim s = MetricsParser.Parse(Sample)
+        Assert.Equal(10000L, s.CpuTotal)
+        Assert.Equal(8500L, s.CpuIdle)
+        Assert.Equal(2, s.CpuCores)
+        Assert.Equal(75.0, s.RamPercent, 3)
+        Assert.Equal(0.0, s.SwapPercent)
+        Assert.Equal(93784.55, s.UptimeSeconds, 2)
+        Assert.Equal(0.52, s.Load1, 3)
+        Assert.Equal(0.31, s.Load15, 3)
+        Assert.Equal("oracle-box", s.Hostname)
+        Assert.Equal("6.8.0-1015-oracle", s.Kernel)
+        Assert.Equal("Ubuntu 24.04.1 LTS", s.OsName)
+        Assert.Equal({"nginx.service"}, s.FailedUnits)
+    End Sub
+
+    <Fact>
+    Public Sub Network_skips_loopback_and_handles_no_space_after_colon()
+        Dim s = MetricsParser.Parse(Sample)
+        Assert.Equal(1500L, s.NetRxBytes)
+        Assert.Equal(2100L, s.NetTxBytes)
+    End Sub
+
+    <Fact>
+    Public Sub Disks_dedupe_same_device_and_keep_spaces_in_mount()
+        Dim s = MetricsParser.Parse(Sample)
+        Assert.Equal(3, s.Disks.Count)
+        Assert.Contains(s.Disks, Function(d) d.Mount = "/")
+        Assert.Contains(s.Disks, Function(d) d.Mount = "/mnt/my data")
+        Assert.DoesNotContain(s.Disks, Function(d) d.Mount = "/var/snap/x")
+        Assert.Equal(90.0, s.MaxDiskPercent, 3)
+    End Sub
+
+    <Fact>
+    Public Sub Incomplete_output_throws()
+        Assert.Throws(Of FormatException)(Function() MetricsParser.Parse("##STAT" & vbLf & "cpu 1 2 3"))
+    End Sub
+
+    <Fact>
+    Public Sub Windows_line_endings_work()
+        Dim s = MetricsParser.Parse(Sample.Replace(vbLf, vbCrLf))
+        Assert.Equal("oracle-box", s.Hostname)
+    End Sub
+
+    <Fact>
+    Public Sub Rates_from_two_snapshots()
+        Dim a As New Snapshot With {.TakenAt = New DateTime(2026, 1, 1, 0, 0, 0), .CpuTotal = 1000, .CpuIdle = 900, .NetRxBytes = 0, .NetTxBytes = 0}
+        Dim b As New Snapshot With {.TakenAt = a.TakenAt.AddSeconds(2), .CpuTotal = 2000, .CpuIdle = 1400, .NetRxBytes = 2000, .NetTxBytes = 1000}
+        Dim r = MetricsParser.ComputeRates(a, b)
+        Assert.Equal(50.0, r.CpuPercent, 3)
+        Assert.Equal(1000.0, r.RxBytesPerSec, 3)
+        Assert.Equal(500.0, r.TxBytesPerSec, 3)
+    End Sub
+
+    <Fact>
+    Public Sub Rates_never_negative_after_reboot()
+        Dim a As New Snapshot With {.TakenAt = New DateTime(2026, 1, 1), .CpuTotal = 5000, .CpuIdle = 4000, .NetRxBytes = 99999}
+        Dim b As New Snapshot With {.TakenAt = a.TakenAt.AddSeconds(5), .CpuTotal = 100, .CpuIdle = 90, .NetRxBytes = 10}
+        Dim r = MetricsParser.ComputeRates(a, b)
+        Assert.Equal(0.0, r.CpuPercent)
+        Assert.Equal(0.0, r.RxBytesPerSec)
+    End Sub
+
+End Class
+
+Public Class ServiceTests
+
+    <Fact>
+    Public Sub Parses_units_with_and_without_bullet()
+        Dim text = "ssh.service loaded active running OpenBSD Secure Shell server" & vbLf &
+                   "● nginx.service loaded failed failed A high performance web server" & vbLf &
+                   "sys-kernel.mount loaded active mounted Kernel" & vbLf
+        Dim list = Services.ParseUnits(text)
+        Assert.Equal(2, list.Count)
+        Assert.Equal("nginx.service", list(0).Unit)
+        Assert.Equal("failed", list(0).Active)
+        Assert.Equal("OpenBSD Secure Shell server", list(1).Description)
+    End Sub
+
+    <Theory>
+    <InlineData("nginx.service", True)>
+    <InlineData("getty@tty1.service", True)>
+    <InlineData("systemd-fsck@dev-disk-by\x2duuid-1234.service", True)>
+    <InlineData("nginx", False)>
+    <InlineData("a.service; rm -rf /", False)>
+    <InlineData("x'.service", False)>
+    <InlineData("$(reboot).service", False)>
+    <InlineData("", False)>
+    Public Sub Validates_unit_names(name As String, ok As Boolean)
+        Assert.Equal(ok, Services.IsValidUnitName(name))
+    End Sub
+
+    <Fact>
+    Public Sub Action_command_is_quoted_and_non_interactive()
+        Assert.Equal("sudo -n systemctl restart -- 'nginx.service' 2>&1", Services.ActionCommand(ServiceAction.Restart, "nginx.service"))
+        Assert.Throws(Of ArgumentException)(Function() Services.ActionCommand(ServiceAction.Stop, "a;b.service"))
+    End Sub
+
+    <Fact>
+    Public Sub Logs_command_clamps_line_count()
+        Assert.Contains("-n 2000", Services.LogsCommand("ssh.service", 999999))
+        Assert.Contains("-n 10 ", Services.LogsCommand("ssh.service", 1))
+    End Sub
+
+    <Fact>
+    Public Sub Quote_escapes_single_quotes()
+        Assert.Equal("'it'\''s'", Services.Quote("it's"))
+    End Sub
+
+End Class
+
+Public Class AlertTests
+
+    Private Shared Function Profile() As ServerProfile
+        Return New ServerProfile With {.Name = "Oracle", .CpuAlertPercent = 90, .RamAlertPercent = 90, .DiskAlertPercent = 90}
+    End Function
+
+    Private Shared Function Snap(Optional ramPct As Integer = 50, Optional diskPct As Integer = 50, Optional failed As String() = Nothing) As Snapshot
+        Dim s As New Snapshot With {.MemTotalKb = 100, .MemAvailableKb = 100 - ramPct}
+        s.Disks.Add(New DiskInfo With {.Mount = "/", .UsedBytes = diskPct, .AvailBytes = 100 - diskPct, .SizeBytes = 100})
+        If failed IsNot Nothing Then s.FailedUnits.AddRange(failed)
+        Return s
+    End Function
+
+    <Fact>
+    Public Sub Offline_needs_two_failures_and_fires_once()
+        Dim a As New AlertEvaluator, p = Profile()
+        Assert.Empty(a.PollFailed(p, "timeout"))
+        Dim ev = a.PollFailed(p, "timeout")
+        Assert.Single(ev)
+        Assert.True(ev(0).IsProblem)
+        Assert.Empty(a.PollFailed(p, "timeout"))
+        Dim back = a.PollSucceeded(p, Snap(), Nothing)
+        Assert.Single(back)
+        Assert.False(back(0).IsProblem)
+    End Sub
+
+    <Fact>
+    Public Sub Cpu_spike_is_ignored_but_sustained_load_alerts()
+        Dim a As New AlertEvaluator, p = Profile()
+        Dim high As New Rates With {.CpuPercent = 99}
+        Assert.Empty(a.PollSucceeded(p, Snap(), high))
+        Assert.Empty(a.PollSucceeded(p, Snap(), New Rates With {.CpuPercent = 10}))
+        Assert.Empty(a.PollSucceeded(p, Snap(), high))
+        Assert.Empty(a.PollSucceeded(p, Snap(), high))
+        Dim ev = a.PollSucceeded(p, Snap(), high)
+        Assert.Single(ev)
+        Assert.Equal("cpu", ev(0).Key)
+        ' 87% is below the limit but inside the hysteresis band: no "ok" yet
+        Assert.Empty(a.PollSucceeded(p, Snap(), New Rates With {.CpuPercent = 87}))
+        Dim ok = a.PollSucceeded(p, Snap(), New Rates With {.CpuPercent = 20})
+        Assert.Single(ok)
+        Assert.False(ok(0).IsProblem)
+    End Sub
+
+    <Fact>
+    Public Sub Disk_alert_per_mount()
+        Dim a As New AlertEvaluator, p = Profile()
+        Dim ev = a.PollSucceeded(p, Snap(diskPct:=95), Nothing)
+        Assert.Single(ev)
+        Assert.Equal("disk:/", ev(0).Key)
+        Assert.Empty(a.PollSucceeded(p, Snap(diskPct:=95), Nothing))
+        Assert.Single(a.PollSucceeded(p, Snap(diskPct:=40), Nothing))
+    End Sub
+
+    <Fact>
+    Public Sub Failed_service_alerts_and_clears()
+        Dim a As New AlertEvaluator, p = Profile()
+        Dim ev = a.PollSucceeded(p, Snap(failed:={"nginx.service"}), Nothing)
+        Assert.Single(ev)
+        Assert.Contains("nginx.service", ev(0).Message)
+        Assert.Empty(a.PollSucceeded(p, Snap(failed:={"nginx.service"}), Nothing))
+        Dim cleared = a.PollSucceeded(p, Snap(), Nothing)
+        Assert.Single(cleared)
+        Assert.False(cleared(0).IsProblem)
+    End Sub
+
+    <Fact>
+    Public Sub Ram_needs_two_polls()
+        Dim a As New AlertEvaluator, p = Profile()
+        Assert.Empty(a.PollSucceeded(p, Snap(ramPct:=95), Nothing))
+        Assert.Single(a.PollSucceeded(p, Snap(ramPct:=95), Nothing))
+    End Sub
+
+End Class
+
+Public Class FormatAndStoreTests
+
+    <Fact>
+    Public Sub Formats_uptime_and_speed()
+        Assert.Equal("1 ημ. 2 ώρ.", Fmt.Uptime(93784))
+        Assert.Equal("5 λεπ.", Fmt.Uptime(300))
+        Assert.EndsWith("Mbps", Fmt.Speed(37500000))
+        Assert.Equal("0 B", Fmt.Bytes(0))
+    End Sub
+
+    <Fact>
+    Public Sub Profiles_round_trip_and_broken_file_is_kept()
+        Dim dir = Path.Combine(Path.GetTempPath(), "sd-test-" & Guid.NewGuid().ToString("N"))
+        Try
+            Dim store As New ProfileStore(Path.Combine(dir, "profiles.json"))
+            Assert.Empty(store.Load())
+            store.Save({New ServerProfile With {.Name = "Oracle", .Host = "1.2.3.4", .HostKeySha256 = "abc"}})
+            Dim loaded = store.Load()
+            Assert.Single(loaded)
+            Assert.Equal("1.2.3.4", loaded(0).Host)
+            Assert.Equal("abc", loaded(0).HostKeySha256)
+
+            File.WriteAllText(store.FilePath, "{ not json")
+            Assert.Empty(store.Load())
+            Assert.True(File.Exists(store.FilePath & ".broken"))
+        Finally
+            If Directory.Exists(dir) Then Directory.Delete(dir, True)
+        End Try
+    End Sub
+
+End Class
+
+Public Class RealLinuxTests
+
+    ''' <summary>Runs the real poll command on this machine when it is Linux (CI on Windows skips it).</summary>
+    <Fact>
+    Public Sub Poll_script_parses_on_real_linux()
+        If Not OperatingSystem.IsLinux() Then Return
+        Dim psi As New Diagnostics.ProcessStartInfo("/bin/sh", {"-c", MetricsParser.PollScript}) With {
+            .RedirectStandardOutput = True, .UseShellExecute = False}
+        Dim output As String
+        Using p = Diagnostics.Process.Start(psi)
+            output = p.StandardOutput.ReadToEnd()
+            p.WaitForExit()
+        End Using
+        Dim s = MetricsParser.Parse(output)
+        Assert.True(s.CpuTotal > 0)
+        Assert.True(s.CpuCores >= 1)
+        Assert.True(s.MemTotalKb > 0)
+        Assert.True(s.UptimeSeconds > 0)
+        Assert.NotEmpty(s.Hostname)
+        Assert.NotEmpty(s.Disks)
+    End Sub
+
+End Class
