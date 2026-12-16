@@ -27,12 +27,8 @@ Public Module Launchers
     End Sub
 
     ''' <summary>Opens an interactive SSH terminal (Windows Terminal if installed, otherwise a console window).</summary>
-    Public Sub OpenTerminal(p As ServerProfile, allProfiles As IEnumerable(Of ServerProfile))
-        Dim ssh = Path.Combine(Environment.SystemDirectory, "OpenSSH", "ssh.exe")
-        If Not File.Exists(ssh) Then
-            Throw New InvalidOperationException("Δεν βρέθηκε το OpenSSH των Windows." & Environment.NewLine &
-                "Ενεργοποιήστε το από Ρυθμίσεις → Σύστημα → Προαιρετικές δυνατότητες → «OpenSSH Client».")
-        End If
+    ''' <param name="ssh">ssh.exe to use (tools\OpenSSH or the one in Windows), see Tools.FindSsh.</param>
+    Public Sub OpenTerminal(ssh As String, p As ServerProfile, allProfiles As IEnumerable(Of ServerProfile))
         If p.HostKeyBase64.Length = 0 Then
             Throw New InvalidOperationException("Συνδεθείτε πρώτα μία φορά από την εφαρμογή, για να ελεγχθεί το κλειδί του server.")
         End If

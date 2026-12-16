@@ -428,3 +428,54 @@ Public Class CommandTests
     End Sub
 
 End Class
+
+Public Class ToolsTests
+
+    Private Const ReleaseJson As String = "{""tag_name"":""10.4.0.0p1-Preview"",""assets"":[" &
+        "{""name"":""OpenSSH-Win64.zip"",""size"":6021393,""digest"":""sha256:B67FF8BECD203502190EC42AC7787C24C2CD3325ED7700485FE7A1C83D2A7957""," &
+        """browser_download_url"":""https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64.zip""}," &
+        "{""name"":""OpenSSH-ARM64.zip"",""size"":1,""browser_download_url"":""https://github.com/PowerShell/Win32-OpenSSH/releases/download/x/OpenSSH-ARM64.zip""}," &
+        "{""name"":""OpenSSH-Win32.zip"",""size"":1,""digest"":""sha256:" & "aa" & """,""browser_download_url"":""https://github.com/PowerShell/Win32-OpenSSH/releases/download/x/OpenSSH-Win32.zip""}," &
+        "{""name"":""Evil.zip"",""size"":1,""digest"":""sha256:b67ff8becd203502190ec42ac7787c24c2cd3325ed7700485fe7a1c83d2a7957"",""browser_download_url"":""https://evil.example/OpenSSH-Win64.zip""}" &
+        "]}"
+
+    <Fact>
+    Public Sub Finds_asset_with_checksum()
+        Dim a = ToolsCatalog.FindAsset(ReleaseJson, "OpenSSH-Win64.zip")
+        Assert.NotNull(a)
+        Assert.Equal("b67ff8becd203502190ec42ac7787c24c2cd3325ed7700485fe7a1c83d2a7957", a.Sha256)
+        Assert.Equal(6021393L, a.Size)
+        Assert.Equal("10.4.0.0p1-Preview", a.Tag)
+    End Sub
+
+    <Fact>
+    Public Sub Refuses_missing_or_bad_checksum_and_foreign_hosts()
+        Assert.Null(ToolsCatalog.FindAsset(ReleaseJson, "OpenSSH-ARM64.zip"))
+        Assert.Null(ToolsCatalog.FindAsset(ReleaseJson, "OpenSSH-Win32.zip"))
+        Assert.Null(ToolsCatalog.FindAsset(ReleaseJson, "Evil.zip"))
+        Assert.Null(ToolsCatalog.FindAsset(ReleaseJson, "Nope.zip"))
+    End Sub
+
+    <Fact>
+    Public Sub Picks_zip_for_processor()
+        Assert.Equal("OpenSSH-Win64.zip", ToolsCatalog.OpenSshAssetName(Runtime.InteropServices.Architecture.X64))
+        Assert.Equal("OpenSSH-ARM64.zip", ToolsCatalog.OpenSshAssetName(Runtime.InteropServices.Architecture.Arm64))
+    End Sub
+
+    <Fact>
+    Public Sub Zip_entries_lose_top_folder_and_cannot_escape()
+        Dim sep = IO.Path.DirectorySeparatorChar
+        Assert.Equal("ssh.exe", ToolsCatalog.ExtractTarget("OpenSSH-Win64/ssh.exe"))
+        Assert.Equal("sub" & sep & "a.dll", ToolsCatalog.ExtractTarget("OpenSSH-Win64\sub\a.dll"))
+        Assert.Null(ToolsCatalog.ExtractTarget("OpenSSH-Win64/"))
+        Assert.Null(ToolsCatalog.ExtractTarget("OpenSSH-Win64/../../evil.exe"))
+        Assert.Null(ToolsCatalog.ExtractTarget("OpenSSH-Win64/C:/evil.exe"))
+    End Sub
+
+    <Fact>
+    Public Sub Tools_live_next_to_the_app()
+        Dim app = IO.Path.Combine("x", "app")
+        Assert.Equal(IO.Path.Combine(app, "tools", "OpenSSH"), ToolsCatalog.OpenSshDir(app))
+    End Sub
+
+End Class

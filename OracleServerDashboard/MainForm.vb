@@ -473,8 +473,25 @@ Public Class MainForm
 
     Private Sub OpenTerminal()
         If _active Is Nothing Then Return
+        Dim ssh = Tools.FindSsh()
+        If ssh Is Nothing Then
+            If MessageBox.Show(Me, "Για το τερματικό χρειάζεται το OpenSSH, που δεν υπάρχει σε αυτόν τον υπολογιστή." & Environment.NewLine & Environment.NewLine &
+                               "Να κατέβει το OpenSSH της Microsoft (περίπου 6 MB) στον φάκελο «tools» δίπλα στην εφαρμογή;",
+                               Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) <> DialogResult.Yes Then Return
+            Using f As New ToolDownloadForm()
+                Dim r = f.ShowDialog(Me)
+                If r = DialogResult.Abort Then
+                    Dim msg = f.Error.Message
+                    If TypeOf f.Error Is UnauthorizedAccessException Then msg = "Δεν επιτρέπεται εγγραφή στον φάκελο της εφαρμογής (" & Tools.AppDir & "). Μετακινήστε την εφαρμογή σε φάκελο σας, π.χ. στα Έγγραφα."
+                    MessageBox.Show(Me, "Η λήψη απέτυχε: " & msg, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                    Return
+                End If
+                If r <> DialogResult.OK Then Return
+                ssh = f.ResultPath
+            End Using
+        End If
         Try
-            Launchers.OpenTerminal(_active, _profiles)
+            Launchers.OpenTerminal(ssh, _active, _profiles)
         Catch ex As Exception
             MessageBox.Show(Me, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning)
         End Try
