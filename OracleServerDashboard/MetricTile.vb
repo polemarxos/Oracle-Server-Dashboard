@@ -23,8 +23,8 @@ Public Class MetricTile
         DoubleBuffered = True
         SetStyle(ControlStyles.ResizeRedraw Or ControlStyles.OptimizedDoubleBuffer Or ControlStyles.AllPaintingInWmPaint Or ControlStyles.UserPaint, True)
         Size = New Size(260, 140)
-        Margin = New Padding(6)
-        Font = New Font("Segoe UI", 9.0F)
+        Margin = New Padding(0, 0, 12, 12)
+        Font = Theme.UiFont
     End Sub
 
     Public Sub SetValue(value As String, detail As String, level As Integer)
@@ -46,9 +46,9 @@ Public Class MetricTile
 
     Private Function Accent() As Color
         Select Case _level
-            Case 2 : Return Color.FromArgb(220, 60, 60)
-            Case 1 : Return Color.FromArgb(230, 150, 30)
-            Case Else : Return Color.FromArgb(40, 150, 220)
+            Case 2 : Return Theme.Danger
+            Case 1 : Return Theme.Warning
+            Case Else : Return Theme.Accent
         End Select
     End Function
 
@@ -56,23 +56,19 @@ Public Class MetricTile
         Dim g = e.Graphics
         g.SmoothingMode = SmoothingMode.AntiAlias
         Dim k = DeviceDpi / 96.0F
-        Dim dark = Application.IsDarkModeEnabled
-        Dim back = If(dark, Color.FromArgb(38, 40, 46), Color.White)
-        Dim border = If(dark, Color.FromArgb(70, 72, 80), Color.FromArgb(218, 222, 228))
-        Dim fore = If(dark, Color.FromArgb(235, 235, 240), Color.FromArgb(30, 32, 36))
-        Dim dim_ = If(dark, Color.FromArgb(160, 164, 175), Color.FromArgb(105, 110, 120))
+        Dim back = Theme.Surface
+        Dim border = Theme.Border
+        Dim fore = Theme.Text
+        Dim dim_ = Theme.Muted
         g.Clear(If(Parent IsNot Nothing, Parent.BackColor, back))
 
         Dim r As New Rectangle(0, 0, Width - 1, Height - 1)
-        Using path = Rounded(r, 8), b As New SolidBrush(back), p As New Pen(border)
+        Using path = Theme.RoundedRect(r, CInt(8 * k)), b As New SolidBrush(back), p As New Pen(border)
             g.FillPath(b, path)
             g.DrawPath(p, path)
         End Using
 
         Dim acc = Accent()
-        Using strip As New SolidBrush(acc)
-            g.FillRectangle(strip, 0, CInt(10 * k), CInt(4 * k), Height - CInt(20 * k))
-        End Using
 
         Dim pad = CInt(14 * k)
         Using fTitle As New Font(Font.FontFamily, 9.0F), fVal As New Font(Font.FontFamily, 20.0F, FontStyle.Bold),
@@ -108,15 +104,5 @@ Public Class MetricTile
         End Using
     End Sub
 
-    Private Shared Function Rounded(r As Rectangle, radius As Integer) As GraphicsPath
-        Dim p As New GraphicsPath()
-        Dim d = radius * 2
-        p.AddArc(r.X, r.Y, d, d, 180, 90)
-        p.AddArc(r.Right - d, r.Y, d, d, 270, 90)
-        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90)
-        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90)
-        p.CloseFigure()
-        Return p
-    End Function
 
 End Class

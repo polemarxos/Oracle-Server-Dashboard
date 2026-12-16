@@ -284,3 +284,147 @@ Public Class RealLinuxTests
     End Sub
 
 End Class
+
+Public Class DesktopTests
+
+    <Fact>
+    Public Sub No_desktop_like_the_users_oracle_vm()
+        Dim d = Desktop.Parse("##SESSIONS" & vbLf & "##XRDP" & vbLf & "##ACTIVE" & vbLf & "inactive" & vbLf & "##LISTEN" & vbLf & "##END" & vbLf)
+        Assert.False(d.HasDesktop)
+        Assert.False(d.Ready)
+        Assert.Equal("Desktop: δεν υπάρχει", d.Summary())
+    End Sub
+
+    <Fact>
+    Public Sub Xfce_with_local_xrdp_is_ready()
+        Dim d = Desktop.Parse("##SESSIONS" & vbLf & "xfce.desktop" & vbLf & "##XRDP" & vbLf & "install ok installed" & vbLf &
+                              "##ACTIVE" & vbLf & "active" & vbLf & "##LISTEN" & vbLf & "127.0.0.1:3389" & vbLf & "##END" & vbLf)
+        Assert.True(d.Ready)
+        Assert.False(d.ExposedToNetwork)
+        Assert.Equal("XFCE", d.DesktopName)
+        Assert.Contains("μόνο τοπικά", d.Summary())
+    End Sub
+
+    <Theory>
+    <InlineData("0.0.0.0:3389", True)>
+    <InlineData("*:3389", True)>
+    <InlineData("[::]:3389", True)>
+    <InlineData("10.0.0.5:3389", True)>
+    <InlineData("127.0.0.1:3389", False)>
+    <InlineData("[::1]:3389", False)>
+    Public Sub Detects_xrdp_open_to_network(addr As String, exposed As Boolean)
+        Dim d As New DesktopInfo
+        d.ListenAddresses.Add(addr)
+        Assert.Equal(exposed, d.ExposedToNetwork)
+    End Sub
+
+    <Fact>
+    Public Sub Gnome_and_ubuntu_sessions_show_once()
+        Dim d As New DesktopInfo
+        d.Sessions.AddRange({"ubuntu", "ubuntu-xorg", "gnome"})
+        Assert.Equal("GNOME", d.DesktopName)
+    End Sub
+
+    <Fact>
+    Public Sub Install_script_keeps_xrdp_local_and_quotes_password()
+        Dim s = Desktop.InstallScript("ubuntu", "pa'ss word")
+        Assert.Contains("port=tcp://127.0.0.1:3389", s)
+        Assert.Contains("0,/^port=/", s)
+        Assert.Contains("'ubuntu:pa'\''ss word' | sudo -n chpasswd", s)
+        Assert.DoesNotContain("chpasswd", Desktop.InstallScript("ubuntu", Nothing))
+    End Sub
+
+    <Fact>
+    Public Sub Password_rules()
+        Assert.NotNull(Desktop.CheckPassword("short", "short"))
+        Assert.NotNull(Desktop.CheckPassword("longenough", "different1"))
+        Assert.NotNull(Desktop.CheckPassword("line" & vbLf & "break", "line" & vbLf & "break"))
+        Assert.Null(Desktop.CheckPassword("longenough", "longenough"))
+    End Sub
+
+End Class
+
+Public Class CommandTests
+
+    <Theory>
+    <InlineData("rm -rf /var/www", True)>
+    <InlineData("sudo rm -r old", True)>
+    <InlineData("rm -f -R x", True)>
+    <InlineData("rm --recursive x", True)>
+    <InlineData("sudo reboot", True)>
+    <InlineData("shutdown -h now", True)>
+    <InlineData("sudo systemctl stop ssh", True)>
+    <InlineData("sudo iptables -F", True)>
+    <InlineData("dd if=x.img of=/dev/sda", True)>
+    <InlineData("rm -f report.txt", False)>
+    <InlineData("rm notes.txt", False)>
+    <InlineData("df -h", False)>
+    <InlineData("sudo apt update", False)>
+    <InlineData("sudo systemctl restart nginx", False)>
+    <InlineData("ls -la /var/log", False)>
+    Public Sub Flags_risky_commands(cmd As String, risky As Boolean)
+        Assert.Equal(risky, Commands.DangerReason(cmd) IsNot Nothing)
+    End Sub
+
+    <Fact>
+    Public Sub Run_uses_saved_folder_and_merges_errors()
+        Dim s = Commands.BuildRun("/var/my logs", "ls")
+        Assert.Contains("cd '/var/my logs' 2>/dev/null || cd", s)
+        Assert.Contains("ls" & vbLf & ") 2>&1 </dev/null", s)
+        Assert.StartsWith("export TERM=dumb", s)
+        Assert.Contains("; cd" & vbLf & "(", Commands.BuildRun("", "ls"))
+    End Sub
+
+    <Fact>
+    Public Sub Cd_is_detected_only_when_plain()
+        Assert.Equal("cd '/etc' 2>/dev/null || cd && cd nginx 2>&1 && pwd", Commands.BuildCd("/etc", "cd nginx"))
+        Assert.Equal("cd && cd 2>&1 && pwd", Commands.BuildCd("", "cd"))
+        Assert.Null(Commands.BuildCd("", "cd /tmp && ls"))
+        Assert.Null(Commands.BuildCd("", "cdrecord"))
+        Assert.Null(Commands.BuildCd("", "ls"))
+    End Sub
+
+    <Fact>
+    Public Sub Strips_colour_codes()
+        Assert.Equal("ok done", Commands.StripAnsi(Chr(27) & "[1;32mok" & Chr(27) & "[0m done"))
+    End Sub
+
+    <Fact>
+    Public Sub Prompt_path_uses_tilde()
+        Assert.Equal("~", Commands.PromptPath("/home/ubuntu", "ubuntu"))
+        Assert.Equal("~/apps", Commands.PromptPath("/home/ubuntu/apps", "ubuntu"))
+        Assert.Equal("/etc", Commands.PromptPath("/etc", "ubuntu"))
+        Assert.Equal("~", Commands.PromptPath("", "ubuntu"))
+    End Sub
+
+    <Fact>
+    Public Sub Known_hosts_line_format()
+        Assert.Equal("1.2.3.4 ssh-ed25519 AAAA", Commands.KnownHostsLine("1.2.3.4", 22, "ssh-ed25519", "AAAA"))
+        Assert.Equal("[1.2.3.4]:2222 ssh-ed25519 AAAA", Commands.KnownHostsLine(" 1.2.3.4 ", 2222, "ssh-ed25519", "AAAA"))
+    End Sub
+
+    <Fact>
+    Public Sub Remote_paths()
+        Assert.Equal("/home/ubuntu/a.txt", RemotePath.Join("/home/ubuntu", "a.txt"))
+        Assert.Equal("/a", RemotePath.Join("/", "a"))
+        Assert.Equal("/home", RemotePath.Parent("/home/ubuntu"))
+        Assert.Equal("/", RemotePath.Parent("/home"))
+        Assert.Equal("/", RemotePath.Parent("/"))
+        Assert.False(RemotePath.IsValidName("a/b"))
+        Assert.False(RemotePath.IsValidName(".."))
+        Assert.True(RemotePath.IsValidName("νέος φάκελος"))
+        Assert.Equal(3, RemotePath.Crumbs("/home/ubuntu").Count)
+    End Sub
+
+    <Fact>
+    Public Sub Clone_copies_quick_commands()
+        Dim p As New ServerProfile
+        p.QuickCommands.Add(New QuickCommand With {.Name = "a", .Command = "ls"})
+        Dim c = p.Clone()
+        c.QuickCommands(0).Name = "b"
+        c.QuickCommands.Add(New QuickCommand)
+        Assert.Equal("a", p.QuickCommands(0).Name)
+        Assert.Single(p.QuickCommands)
+    End Sub
+
+End Class

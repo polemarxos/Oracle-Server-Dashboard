@@ -26,14 +26,27 @@ Namespace Core
         Public Property DiskAlertPercent As Integer = 90
         Public Property AlertOnFailedServices As Boolean = True
         Public Property AlertWhenOffline As Boolean = True
+        ''' <summary>Server host key itself (for the Windows ssh terminal's known_hosts). Saved with the fingerprint.</summary>
+        Public Property HostKeyAlgorithm As String = ""
+        Public Property HostKeyBase64 As String = ""
+        ''' <summary>Saved commands shown as buttons on the Commands page.</summary>
+        Public Property QuickCommands As New List(Of QuickCommand)
 
         Public Overrides Function ToString() As String
             Return Name
         End Function
 
         Public Function Clone() As ServerProfile
-            Return DirectCast(MemberwiseClone(), ServerProfile)
+            Dim c = DirectCast(MemberwiseClone(), ServerProfile)
+            c.QuickCommands = (If(QuickCommands, New List(Of QuickCommand))).
+                Select(Function(q) New QuickCommand With {.Name = q.Name, .Command = q.Command}).ToList()
+            Return c
         End Function
+    End Class
+
+    Public Class QuickCommand
+        Public Property Name As String = ""
+        Public Property Command As String = ""
     End Class
 
     Public Class DiskInfo

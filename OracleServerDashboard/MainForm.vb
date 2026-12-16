@@ -7,6 +7,7 @@ Imports OracleServerDashboard.Core
 
 Public Class MainForm
     Inherits Form
+    Implements IHost
 
     ' ---- state ----
     Private ReadOnly _store As New ProfileStore(ProfileStore.DefaultPath())
@@ -18,41 +19,34 @@ Public Class MainForm
     Private _polling As Boolean
     Private _exiting As Boolean
     Private _trayHintShown As Boolean
-    Private _cts As CancellationTokenSource
+    Private _cts As New CancellationTokenSource()
+    Private _desktop As DesktopInfo
     Private ReadOnly _alerts As New AlertEvaluator()
-    Private _services As New List(Of ServiceUnit)
     Private ReadOnly _showSignal As EventWaitHandle
     Private _showWait As RegisteredWaitHandle
 
-    ' ---- controls ----
-    Private ReadOnly cboProfiles As New ToolStripComboBox() With {.DropDownStyle = ComboBoxStyle.DropDownList, .AutoSize = False, .Width = 220}
-    Private ReadOnly btnConnect As New ToolStripButton("Σύνδεση") With {.DisplayStyle = ToolStripItemDisplayStyle.Text}
-    Private ReadOnly btnNew As New ToolStripButton("Νέος server")
-    Private ReadOnly btnEdit As New ToolStripButton("Ρυθμίσεις")
-    Private ReadOnly btnDelete As New ToolStripButton("Διαγραφή")
-    Private ReadOnly lblStatus As New ToolStripStatusLabel("Αποσυνδεδεμένο") With {.Spring = True, .TextAlign = ContentAlignment.MiddleLeft}
-    Private ReadOnly lblUpdated As New ToolStripStatusLabel("")
-    Private ReadOnly tabs As New TabControl() With {.Dock = DockStyle.Fill}
+    ' ---- header ----
+    Private ReadOnly cboServer As New ComboBox() With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = 200, .FlatStyle = FlatStyle.Flat, .Margin = New Padding(0, 4, 8, 0), .Font = Theme.UiFont}
+    Private ReadOnly btnConnect As Button = MakeButton("Σύνδεση", ButtonKind.Primary)
+    Private ReadOnly dot As New StatusDot()
+    Private ReadOnly lblStatus As New Label() With {.AutoSize = True, .ForeColor = Theme.Muted, .Text = "Αποσυνδεδεμένο", .Margin = New Padding(0, 8, 0, 0)}
+    Private ReadOnly btnTerminal As Button = MakeButton("Τερματικό", ButtonKind.Secondary, IcoCommand)
+    Private ReadOnly btnDesktop As Button = MakeButton("Επιφάνεια εργασίας", ButtonKind.Secondary, IcoDesktop)
+    Private ReadOnly btnMore As Button = MakeButton("", ButtonKind.Ghost, IcoMore)
+    Private ReadOnly menuMore As New ContextMenuStrip()
+    Private ReadOnly miEdit As New ToolStripMenuItem("Ρυθμίσεις server…")
+    Private ReadOnly miDelete As New ToolStripMenuItem("Διαγραφή server")
 
-    Private ReadOnly lblInfo As New Label() With {.AutoSize = True, .Padding = New Padding(6, 6, 6, 2)}
-    Private ReadOnly tileCpu As New MetricTile("CPU")
-    Private ReadOnly tileRam As New MetricTile("Μνήμη (RAM)")
-    Private ReadOnly tileDisk As New MetricTile("Δίσκος (πιο γεμάτος)")
-    Private ReadOnly tileLoad As New MetricTile("Φορτίο (load 1 λεπ.)") With {.GraphMax = 0}
-    Private ReadOnly tileRx As New MetricTile("Δίκτυο ↓ λήψη") With {.GraphMax = 0}
-    Private ReadOnly tileTx As New MetricTile("Δίκτυο ↑ αποστολή") With {.GraphMax = 0}
-    Private ReadOnly lvDisks As New ListView() With {.View = View.Details, .FullRowSelect = True, .Dock = DockStyle.Fill, .HeaderStyle = ColumnHeaderStyle.Nonclickable}
-
-    Private ReadOnly txtFilter As New TextBox() With {.PlaceholderText = "Αναζήτηση υπηρεσίας…", .Width = 240}
-    Private ReadOnly chkOnlyActive As New CheckBox() With {.Text = "Μόνο ενεργές και failed", .AutoSize = True, .Checked = True}
-    Private ReadOnly btnSvcRefresh As New Button() With {.Text = "Ανανέωση", .AutoSize = True}
-    Private ReadOnly lvSvc As New ListView() With {.View = View.Details, .FullRowSelect = True, .Dock = DockStyle.Fill, .MultiSelect = False}
-    Private ReadOnly btnStart As New Button() With {.Text = "Εκκίνηση", .AutoSize = True}
-    Private ReadOnly btnStop As New Button() With {.Text = "Διακοπή", .AutoSize = True}
-    Private ReadOnly btnRestart As New Button() With {.Text = "Επανεκκίνηση", .AutoSize = True}
-    Private ReadOnly btnLogs As New Button() With {.Text = "Logs", .AutoSize = True}
-
-    Private ReadOnly lvAlerts As New ListView() With {.View = View.Details, .FullRowSelect = True, .Dock = DockStyle.Fill}
+    ' ---- navigation & pages ----
+    Private ReadOnly nav As New Panel() With {.Dock = DockStyle.Left, .Width = 210, .BackColor = Theme.Surface, .Padding = New Padding(0, 12, 1, 0)}
+    Private ReadOnly content As New Panel() With {.Dock = DockStyle.Fill, .BackColor = Theme.Back}
+    Private ReadOnly _navButtons As New Dictionary(Of PageBase, NavButton)
+    Private ReadOnly pageOverview As OverviewPage
+    Private ReadOnly pageServices As ServicesPage
+    Private ReadOnly pageCommands As CommandsPage
+    Private ReadOnly pageFiles As FilesPage
+    Private ReadOnly pageAlerts As AlertsPage
+    Private _current As PageBase
 
     Private ReadOnly pollTimer As New System.Windows.Forms.Timer()
     Private ReadOnly tray As New NotifyIcon()
@@ -63,13 +57,21 @@ Public Class MainForm
         Icon = Program.AppIcon()
         AutoScaleDimensions = New SizeF(96.0F, 96.0F)
         AutoScaleMode = AutoScaleMode.Dpi
-        Font = New Font("Segoe UI", 9.0F)
-        Size = New Size(960, 680)
-        MinimumSize = New Size(700, 480)
+        Font = Theme.UiFont
+        BackColor = Theme.Back
+        Size = New Size(1200, 780)
+        MinimumSize = New Size(1060, 640)
         StartPosition = FormStartPosition.CenterScreen
+
+        pageOverview = New OverviewPage(Me)
+        pageServices = New ServicesPage(Me)
+        pageCommands = New CommandsPage(Me)
+        pageFiles = New FilesPage(Me)
+        pageAlerts = New AlertsPage(Me)
 
         BuildUi()
         LoadProfiles()
+        ShowPage(pageOverview)
 
         AddHandler pollTimer.Tick, AddressOf OnPollTick
         _showWait = ThreadPool.RegisterWaitForSingleObject(_showSignal,
@@ -78,102 +80,165 @@ Public Class MainForm
             End Sub, Nothing, Timeout.Infinite, False)
     End Sub
 
-    ' ================= UI building =================
+    ' ================= IHost =================
+
+    Private ReadOnly Property Session As SshSession Implements IHost.Session
+        Get
+            Return _session
+        End Get
+    End Property
+
+    Private ReadOnly Property Profile As ServerProfile Implements IHost.Profile
+        Get
+            Return _active
+        End Get
+    End Property
+
+    Private ReadOnly Property Token As CancellationToken Implements IHost.Token
+        Get
+            Return _cts.Token
+        End Get
+    End Property
+
+    Private Async Function RunOnCommandsPageAsync(title As String, script As String) As Task(Of Integer) Implements IHost.RunOnCommandsPageAsync
+        ShowPage(pageCommands)
+        If pageCommands.IsBusy Then
+            MessageBox.Show(Me, "Τρέχει ήδη μια εντολή στη σελίδα Εντολές. Περιμένετε να τελειώσει ή πατήστε Διακοπή.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return -1
+        End If
+        Return Await pageCommands.RunScriptAsync(title, script)
+    End Function
+
+    ' ================= UI =================
 
     Private Sub BuildUi()
-        Dim tool As New ToolStrip() With {.GripStyle = ToolStripGripStyle.Hidden, .Padding = New Padding(6, 2, 6, 2)}
-        tool.Items.AddRange({New ToolStripLabel("Server:"), cboProfiles, btnConnect, New ToolStripSeparator(), btnNew, btnEdit, btnDelete})
+        ' Header
+        Dim header As New Panel() With {.Dock = DockStyle.Top, .Height = 60, .BackColor = Theme.Surface, .Padding = New Padding(16, 12, 16, 10)}
+        AddHandler header.Paint, Sub(s, e)
+                                     Using p As New Pen(Theme.Border)
+                                         e.Graphics.DrawLine(p, 0, header.Height - 1, header.Width, header.Height - 1)
+                                     End Using
+                                 End Sub
+        Dim headGrid As New TableLayoutPanel() With {.Dock = DockStyle.Fill, .ColumnCount = 2, .RowCount = 1, .BackColor = Theme.Surface, .Margin = Padding.Empty}
+        headGrid.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
+        headGrid.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))
+        Dim leftFlow As New FlowLayoutPanel() With {.Dock = DockStyle.Fill, .WrapContents = False, .BackColor = Theme.Surface, .Margin = Padding.Empty}
+        Dim logo As New PictureBox() With {.Size = New Size(28, 28), .SizeMode = PictureBoxSizeMode.Zoom, .Image = Icon.ToBitmap(), .Margin = New Padding(0, 2, 10, 0)}
+        Dim title As New Label() With {.Text = "Oracle Server Dashboard", .AutoSize = True, .Font = Theme.TitleFont, .ForeColor = Theme.Text, .Margin = New Padding(0, 3, 20, 0)}
+        dot.Margin = New Padding(14, 12, 6, 0)
+        btnConnect.Margin = New Padding(0, 3, 0, 0)
+        leftFlow.Controls.AddRange({logo, title, cboServer, btnConnect, dot, lblStatus})
+        Dim rightFlow As New FlowLayoutPanel() With {.AutoSize = True, .WrapContents = False, .BackColor = Theme.Surface, .Anchor = AnchorStyles.Right, .Margin = Padding.Empty}
+        btnTerminal.Margin = New Padding(0, 3, 6, 0)
+        btnDesktop.Margin = New Padding(0, 3, 6, 0)
+        btnMore.Margin = New Padding(0, 3, 0, 0)
+        btnMore.Padding = New Padding(4, 3, 4, 3)
+        rightFlow.Controls.AddRange({btnTerminal, btnDesktop, btnMore})
+        headGrid.Controls.Add(leftFlow, 0, 0)
+        headGrid.Controls.Add(rightFlow, 1, 0)
+        header.Controls.Add(headGrid)
+
+        Dim tips As New ToolTip()
+        tips.SetToolTip(btnTerminal, "Πλήρες τερματικό SSH (nano, htop κ.λπ.) στο Windows Terminal")
+        tips.SetToolTip(btnDesktop, "Γραφικό περιβάλλον του server μέσω Απομακρυσμένης επιφάνειας εργασίας, μέσα από το SSH")
+        tips.SetToolTip(btnMore, "Περισσότερα")
+
+        menuMore.Items.Add("Νέος server…", Nothing, Sub() NewProfile())
+        menuMore.Items.Add(miEdit)
+        menuMore.Items.Add(miDelete)
+        menuMore.Items.Add(New ToolStripSeparator())
+        menuMore.Items.Add("Σχετικά", Nothing, Sub() ShowAbout())
+        menuMore.Items.Add("Έξοδος", Nothing, Sub() ExitApp())
+        AddHandler miEdit.Click, Sub() EditProfile()
+        AddHandler miDelete.Click, Sub() DeleteProfile()
+        AddHandler btnMore.Click, Sub() menuMore.Show(btnMore, New Point(btnMore.Width - menuMore.Width, btnMore.Height))
+
         AddHandler btnConnect.Click, Sub() ToggleConnect()
-        AddHandler btnNew.Click, Sub() NewProfile()
-        AddHandler btnEdit.Click, Sub() EditProfile()
-        AddHandler btnDelete.Click, Sub() DeleteProfile()
-        AddHandler cboProfiles.SelectedIndexChanged, Sub() UpdateButtons()
+        AddHandler cboServer.SelectedIndexChanged, Sub() UpdateHeader()
+        AddHandler btnTerminal.Click, Sub() OpenTerminal()
+        AddHandler btnDesktop.Click, Async Sub() Await OpenDesktopAsync()
 
-        Dim status As New StatusStrip()
-        status.Items.AddRange({lblStatus, lblUpdated})
-
-        ' Overview tab
-        Dim flow As New TableLayoutPanel() With {.Dock = DockStyle.Fill, .AutoSize = True, .ColumnCount = 3, .RowCount = 2}
-        For i = 1 To 3
-            flow.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 33.33F))
+        ' Navigation (Dock=Top items are added bottom-up)
+        AddHandler nav.Paint, Sub(s, e)
+                                  Using p As New Pen(Theme.Border)
+                                      e.Graphics.DrawLine(p, nav.Width - 1, 0, nav.Width - 1, nav.Height)
+                                  End Using
+                              End Sub
+        Dim pages As (Page As PageBase, Caption As String, Glyph As String)() = {
+            (pageOverview, "Επισκόπηση", IcoHome),
+            (pageServices, "Υπηρεσίες", IcoServices),
+            (pageCommands, "Εντολές", IcoCommand),
+            (pageFiles, "Αρχεία", IcoFolder),
+            (pageAlerts, "Ειδοποιήσεις", IcoBell)}
+        For i = pages.Length - 1 To 0 Step -1
+            Dim pg = pages(i).Page
+            Dim nb As New NavButton(pages(i).Caption, pages(i).Glyph)
+            AddHandler nb.Click, Sub() ShowPage(pg)
+            _navButtons(pg) = nb
+            nav.Controls.Add(nb)
+            content.Controls.Add(pg)
         Next
-        flow.RowStyles.Add(New RowStyle(SizeType.AutoSize))
-        flow.RowStyles.Add(New RowStyle(SizeType.AutoSize))
-        For Each t In {tileCpu, tileRam, tileDisk, tileLoad, tileRx, tileTx}
-            t.Dock = DockStyle.Fill
-            flow.Controls.Add(t)
-        Next
-        lvDisks.Columns.Add("Σημείο", 200)
-        lvDisks.Columns.Add("Συσκευή", 160)
-        lvDisks.Columns.Add("Μέγεθος", 100, HorizontalAlignment.Right)
-        lvDisks.Columns.Add("Χρήση", 100, HorizontalAlignment.Right)
-        lvDisks.Columns.Add("Ελεύθερα", 100, HorizontalAlignment.Right)
-        lvDisks.Columns.Add("%", 60, HorizontalAlignment.Right)
-        Dim overview As New TableLayoutPanel() With {.Dock = DockStyle.Fill, .ColumnCount = 1, .RowCount = 3}
-        overview.RowStyles.Add(New RowStyle(SizeType.AutoSize))
-        overview.RowStyles.Add(New RowStyle(SizeType.AutoSize))
-        overview.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
-        overview.Controls.Add(lblInfo, 0, 0)
-        overview.Controls.Add(flow, 0, 1)
-        overview.Controls.Add(lvDisks, 0, 2)
-        Dim tabOverview As New TabPage("Επισκόπηση") With {.Padding = New Padding(6)}
-        tabOverview.Controls.Add(overview)
+        Dim version = GetType(MainForm).Assembly.GetName().Version
+        nav.Controls.Add(New Label() With {.Dock = DockStyle.Bottom, .Height = 30, .ForeColor = Theme.Muted, .TextAlign = ContentAlignment.MiddleLeft,
+                                           .Padding = New Padding(18, 0, 0, 0), .Text = $"Έκδοση {version.Major}.{version.Minor}.{version.Build}"})
+        AddHandler pageAlerts.UnreadChanged, Sub(n)
+                                                 _navButtons(pageAlerts).Badge = n
+                                                 _navButtons(pageAlerts).Invalidate()
+                                             End Sub
 
-        ' Services tab
-        Dim svcTop As New FlowLayoutPanel() With {.Dock = DockStyle.Top, .AutoSize = True, .Padding = New Padding(0, 0, 0, 4)}
-        svcTop.Controls.AddRange({txtFilter, chkOnlyActive, btnSvcRefresh})
-        chkOnlyActive.Margin = New Padding(10, 5, 10, 0)
-        Dim svcBottom As New FlowLayoutPanel() With {.Dock = DockStyle.Bottom, .AutoSize = True, .Padding = New Padding(0, 4, 0, 0)}
-        svcBottom.Controls.AddRange({btnStart, btnStop, btnRestart, btnLogs})
-        lvSvc.Columns.Add("Υπηρεσία", 260)
-        lvSvc.Columns.Add("Κατάσταση", 90)
-        lvSvc.Columns.Add("Λεπτομέρεια", 90)
-        lvSvc.Columns.Add("Περιγραφή", 400)
-        Dim tabSvc As New TabPage("Υπηρεσίες") With {.Padding = New Padding(6)}
-        tabSvc.Controls.Add(lvSvc) : tabSvc.Controls.Add(svcTop) : tabSvc.Controls.Add(svcBottom)
-        AddHandler txtFilter.TextChanged, Sub() FillServices()
-        AddHandler chkOnlyActive.CheckedChanged, Sub() FillServices()
-        AddHandler btnSvcRefresh.Click, Async Sub() Await RefreshServicesAsync()
-        AddHandler btnStart.Click, Async Sub() Await ServiceActionAsync(ServiceAction.Start)
-        AddHandler btnStop.Click, Async Sub() Await ServiceActionAsync(ServiceAction.Stop)
-        AddHandler btnRestart.Click, Async Sub() Await ServiceActionAsync(ServiceAction.Restart)
-        AddHandler btnLogs.Click, Async Sub() Await ShowLogsAsync()
-        AddHandler lvSvc.DoubleClick, Async Sub() Await ShowLogsAsync()
-        AddHandler lvSvc.SelectedIndexChanged, Sub() UpdateButtons()
-
-        ' Alerts tab
-        lvAlerts.Columns.Add("Ώρα", 140)
-        lvAlerts.Columns.Add("Server / θέμα", 240)
-        lvAlerts.Columns.Add("Μήνυμα", 480)
-        Dim btnClearAlerts As New Button() With {.Text = "Καθαρισμός", .AutoSize = True}
-        AddHandler btnClearAlerts.Click, Sub() lvAlerts.Items.Clear()
-        Dim alBottom As New FlowLayoutPanel() With {.Dock = DockStyle.Bottom, .AutoSize = True, .Padding = New Padding(0, 4, 0, 0)}
-        alBottom.Controls.Add(btnClearAlerts)
-        Dim tabAlerts As New TabPage("Ειδοποιήσεις") With {.Padding = New Padding(6)}
-        tabAlerts.Controls.Add(lvAlerts) : tabAlerts.Controls.Add(alBottom)
-
-        tabs.TabPages.AddRange({tabOverview, tabSvc, tabAlerts})
-        AddHandler tabs.SelectedIndexChanged,
-            Async Sub()
-                If tabs.SelectedTab Is tabSvc AndAlso _session IsNot Nothing AndAlso _services.Count = 0 Then Await RefreshServicesAsync()
-            End Sub
-
-        Controls.Add(tabs)
-        Controls.Add(tool)
-        Controls.Add(status)
+        Controls.Add(content)
+        Controls.Add(nav)
+        Controls.Add(header)
 
         ' Tray
         tray.Icon = Icon
         tray.Text = "Oracle Server Dashboard"
         tray.Visible = True
-        Dim menu As New ContextMenuStrip()
-        menu.Items.Add("Εμφάνιση", Nothing, Sub() ShowFromTray())
-        menu.Items.Add("Έξοδος", Nothing, Sub() ExitApp())
-        tray.ContextMenuStrip = menu
+        Dim trayMenu As New ContextMenuStrip()
+        trayMenu.Items.Add("Εμφάνιση", Nothing, Sub() ShowFromTray())
+        trayMenu.Items.Add("Έξοδος", Nothing, Sub() ExitApp())
+        tray.ContextMenuStrip = trayMenu
         AddHandler tray.MouseClick, Sub(s, e)
                                         If e.Button = MouseButtons.Left Then ShowFromTray()
                                     End Sub
-        AddHandler tray.BalloonTipClicked, Sub() ShowFromTray()
+        AddHandler tray.BalloonTipClicked, Sub()
+                                               ShowFromTray()
+                                               ShowPage(pageAlerts)
+                                           End Sub
+    End Sub
+
+    Private Sub ShowPage(page As PageBase)
+        If _current Is page Then Return
+        _current = page
+        content.SuspendLayout()
+        For Each kv In _navButtons
+            kv.Value.Selected = kv.Key Is page
+            kv.Key.Visible = kv.Key Is page
+        Next
+        content.ResumeLayout()
+        page.OnShown()
+    End Sub
+
+    Private Sub SetStatus(text As String, color As Color)
+        lblStatus.Text = text
+        dot.DotColor = color
+    End Sub
+
+    Private Sub UpdateHeader()
+        Dim connected = _session IsNot Nothing
+        If _profiles.Count = 0 AndAlso Not connected Then
+            btnConnect.Text = "Προσθήκη server"
+        Else
+            btnConnect.Text = If(connected, "Αποσύνδεση", "Σύνδεση")
+        End If
+        Theme.ApplyKind(btnConnect, If(connected, ButtonKind.Secondary, ButtonKind.Primary))
+        btnConnect.Font = If(connected, Theme.UiFont, Theme.UiFontBold)
+        cboServer.Enabled = Not connected AndAlso _profiles.Count > 0
+        cboServer.Visible = _profiles.Count > 0
+        btnTerminal.Enabled = connected
+        btnDesktop.Enabled = connected
+        miEdit.Enabled = SelectedProfile IsNot Nothing
+        miDelete.Enabled = SelectedProfile IsNot Nothing
     End Sub
 
     ' ================= profiles =================
@@ -184,21 +249,21 @@ Public Class MainForm
     End Sub
 
     Private Sub RefreshProfileCombo(selectProfile As ServerProfile)
-        cboProfiles.Items.Clear()
+        cboServer.Items.Clear()
         For Each p In _profiles
-            cboProfiles.Items.Add(p)
+            cboServer.Items.Add(p)
         Next
-        If selectProfile IsNot Nothing Then cboProfiles.SelectedItem = selectProfile
-        UpdateButtons()
+        If selectProfile IsNot Nothing Then cboServer.SelectedItem = selectProfile
+        UpdateHeader()
     End Sub
 
     Private ReadOnly Property SelectedProfile As ServerProfile
         Get
-            Return TryCast(cboProfiles.SelectedItem, ServerProfile)
+            Return TryCast(cboServer.SelectedItem, ServerProfile)
         End Get
     End Property
 
-    Private Sub SaveProfiles()
+    Private Sub SaveProfiles() Implements IHost.SaveProfiles
         Try
             _store.Save(_profiles)
         Catch ex As Exception
@@ -234,7 +299,8 @@ Public Class MainForm
     Private Sub DeleteProfile()
         Dim p = SelectedProfile
         If p Is Nothing Then Return
-        If MessageBox.Show(Me, $"Διαγραφή του «{p.Name}»;", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) <> DialogResult.Yes Then Return
+        If MessageBox.Show(Me, $"Διαγραφή του «{p.Name}» από την εφαρμογή;{Environment.NewLine}Ο ίδιος ο server δεν επηρεάζεται.", Text,
+                           MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then Return
         If _active Is p Then Disconnect()
         _profiles.Remove(p)
         SaveProfiles()
@@ -250,22 +316,23 @@ Public Class MainForm
         Return ""
     End Function
 
-    Private Sub UpdateButtons()
-        Dim connected = _session IsNot Nothing
-        btnConnect.Text = If(connected, "Αποσύνδεση", "Σύνδεση")
-        btnConnect.Enabled = connected OrElse SelectedProfile IsNot Nothing
-        cboProfiles.Enabled = Not connected
-        btnEdit.Enabled = SelectedProfile IsNot Nothing
-        btnDelete.Enabled = SelectedProfile IsNot Nothing
-        Dim hasSvc = connected AndAlso lvSvc.SelectedItems.Count = 1
-        btnStart.Enabled = hasSvc : btnStop.Enabled = hasSvc : btnRestart.Enabled = hasSvc : btnLogs.Enabled = hasSvc
-        btnSvcRefresh.Enabled = connected
+    Private Sub ShowAbout()
+        Dim v = GetType(MainForm).Assembly.GetName().Version
+        MessageBox.Show(Me, $"Oracle Server Dashboard {v.Major}.{v.Minor}.{v.Build}{Environment.NewLine}{Environment.NewLine}" &
+                        "Παρακολούθηση και διαχείριση Linux server μέσω SSH." & Environment.NewLine &
+                        "github.com/polemarxos/Oracle-Server-Dashboard", Text, MessageBoxButtons.OK, MessageBoxIcon.Information)
     End Sub
 
     ' ================= connection & polling =================
 
     Private Sub ToggleConnect()
-        If _session IsNot Nothing Then Disconnect() Else Connect()
+        If _session IsNot Nothing Then
+            Disconnect()
+        ElseIf _profiles.Count = 0 Then
+            NewProfile()
+        Else
+            Connect()
+        End If
     End Sub
 
     Private Sub Connect()
@@ -276,38 +343,45 @@ Public Class MainForm
         _session = New SshSession(p, AddressOf AskTrustHostKey)
         _alerts.Reset()
         _prev = Nothing
+        _desktop = Nothing
         _everSucceeded = False
-        _services.Clear() : lvSvc.Items.Clear()
-        For Each t In {tileCpu, tileRam, tileDisk, tileLoad, tileRx, tileTx}
-            t.Clear()
-        Next
-        lblStatus.Text = $"Σύνδεση στο {p.Host}…"
+        SetStatus($"Σύνδεση στο {p.Host}…", Theme.Warning)
         pollTimer.Interval = Math.Max(2, p.PollSeconds) * 1000
         pollTimer.Start()
-        UpdateButtons()
+        UpdateHeader()
+        NotifyPages()
         OnPollTick(Nothing, EventArgs.Empty)
     End Sub
 
     Private Sub Disconnect()
         pollTimer.Stop()
-        _cts?.Cancel()
+        _cts.Cancel()
         Dim s = _session
         _session = Nothing
         _active = Nothing
+        _desktop = Nothing
         If s IsNot Nothing Then Task.Run(Sub() s.Dispose())
-        lblStatus.Text = "Αποσυνδεδεμένο"
-        lblUpdated.Text = ""
+        SetStatus("Αποσυνδεδεμένο", Theme.Muted)
         tray.Text = "Oracle Server Dashboard"
-        UpdateButtons()
+        UpdateHeader()
+        NotifyPages()
     End Sub
 
-    ''' <summary>Called from the SSH thread the first time a server is seen.</summary>
+    Private Sub NotifyPages()
+        For Each pg In _navButtons.Keys
+            pg.OnConnectionChanged()
+        Next
+        _current?.OnShown()
+    End Sub
+
+    ''' <summary>Called from an SSH thread the first time a server is seen.</summary>
     Private Function AskTrustHostKey(fingerprint As String) As Boolean
         Dim answer = DialogResult.No
+        Dim host = _active?.Host
         Invoke(Sub()
                    ShowFromTray()
                    answer = MessageBox.Show(Me,
-                       $"Πρώτη σύνδεση στο {_active?.Host}.{Environment.NewLine}{Environment.NewLine}Κλειδί server:{Environment.NewLine}SHA256:{fingerprint}{Environment.NewLine}{Environment.NewLine}" &
+                       $"Πρώτη σύνδεση στο {host}.{Environment.NewLine}{Environment.NewLine}Κλειδί server:{Environment.NewLine}SHA256:{fingerprint}{Environment.NewLine}{Environment.NewLine}" &
                        "Αν θέλετε να το ελέγξετε, τρέξτε στον server:" & Environment.NewLine &
                        "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub" & Environment.NewLine & Environment.NewLine &
                        "Εμπιστεύεστε αυτόν τον server; Το κλειδί θα αποθηκευτεί και θα ελέγχεται σε κάθε σύνδεση.",
@@ -323,21 +397,22 @@ Public Class MainForm
         _polling = True
         Try
             Dim res = Await session.RunAsync(MetricsParser.PollScript, TimeSpan.FromSeconds(15), _cts.Token)
-            If session IsNot _session Then Return ' disconnected meanwhile
-            If session.NewlyTrustedFingerprint IsNot Nothing Then
-                session.NewlyTrustedFingerprint = Nothing
-                SaveProfiles()
-            End If
+            If session IsNot _session Then Return
+            SaveIfKeyLearned(session)
             Dim snap = MetricsParser.Parse(res.Output)
             Dim rates = If(_prev IsNot Nothing, MetricsParser.ComputeRates(_prev, snap), Nothing)
             _prev = snap
+            Dim first = Not _everSucceeded
             _everSucceeded = True
-            ShowSnapshot(p, snap, rates)
+            pageOverview.ShowSnapshot(p, snap, rates)
             HandleAlerts(_alerts.PollSucceeded(p, snap, rates))
-            lblStatus.Text = $"Συνδεδεμένο: {p.User}@{p.Host}"
-            lblUpdated.Text = "Ενημέρωση " & DateTime.Now.ToString("HH:mm:ss")
-        Catch ex As OperationCanceledException When _cts Is Nothing OrElse _cts.IsCancellationRequested
-            ' user disconnected
+            SetStatus($"Συνδεδεμένο · {DateTime.Now:HH:mm:ss}", Theme.Success)
+            Dim cpuTxt = If(rates IsNot Nothing, Fmt.Percent(rates.CpuPercent), "…")
+            Dim tip = $"{p.Name}: CPU {cpuTxt} · RAM {Fmt.Percent(snap.RamPercent)}"
+            tray.Text = If(tip.Length > 127, tip.Substring(0, 127), tip)
+            If first Then Await DetectDesktopAsync()
+        Catch ex As OperationCanceledException When _cts.IsCancellationRequested
+            ' disconnected by the user
         Catch ex As Exception
             If session IsNot _session Then Return
             If Not _everSucceeded AndAlso IsFatal(ex) Then
@@ -347,21 +422,30 @@ Public Class MainForm
                                 If(TypeOf ex Is HostKeyChangedException, MessageBoxIcon.Error, MessageBoxIcon.Warning))
                 Return
             End If
-            lblStatus.Text = "Σφάλμα: " & Friendly(ex)
+            SetStatus("Χωρίς απάντηση · " & Friendly(ex), Theme.Danger)
+            pageOverview.ShowOffline(Friendly(ex))
             HandleAlerts(_alerts.PollFailed(p, Friendly(ex)))
-            SetOfflineLook()
+            tray.Text = "Oracle Server Dashboard: χωρίς απάντηση"
         Finally
             _polling = False
         End Try
     End Sub
 
+    Private Sub SaveIfKeyLearned(session As SshSession)
+        If session.ProfileChanged Then
+            session.ProfileChanged = False
+            SaveProfiles()
+        End If
+    End Sub
+
     Private Shared Function IsFatal(ex As Exception) As Boolean
         Return TypeOf ex Is SshAuthenticationException OrElse TypeOf ex Is HostKeyChangedException OrElse
                TypeOf ex Is OperationCanceledException OrElse TypeOf ex Is InvalidOperationException OrElse
-               TypeOf ex Is SshPassPhraseNullOrEmptyException OrElse TypeOf ex Is SshException AndAlso ex.Message.Contains("key", StringComparison.OrdinalIgnoreCase)
+               TypeOf ex Is SshPassPhraseNullOrEmptyException OrElse
+               (TypeOf ex Is SshException AndAlso ex.Message.Contains("key", StringComparison.OrdinalIgnoreCase))
     End Function
 
-    Private Shared Function Friendly(ex As Exception) As String
+    Public Function Friendly(ex As Exception) As String Implements IHost.Friendly
         Select Case True
             Case TypeOf ex Is SshAuthenticationException
                 Return "Η σύνδεση απορρίφθηκε: λάθος χρήστης, κλειδί ή κωδικός."
@@ -371,175 +455,95 @@ Public Class MainForm
                 Return "Ο server δεν απάντησε εγκαίρως."
             Case TypeOf ex Is System.Net.Sockets.SocketException
                 Return "Δεν υπάρχει σύνδεση με τον server (" & ex.Message & ")."
+            Case TypeOf ex Is SshConnectionException
+                Return "Η σύνδεση SSH έκλεισε (" & ex.Message & ")."
             Case Else
                 Return ex.Message
         End Select
     End Function
 
-    Private Sub SetOfflineLook()
-        tileCpu.SetValue("—", "Χωρίς απάντηση", 2)
-        tray.Text = "Oracle Server Dashboard: χωρίς απάντηση"
-    End Sub
-
-    ' ================= showing data =================
-
-    Private Sub ShowSnapshot(p As ServerProfile, s As Snapshot, r As Rates)
-        lblInfo.Text = $"{s.Hostname}   •   {s.OsName}   •   πυρήνας {s.Kernel}   •   {s.CpuCores} πυρήνες CPU   •   σε λειτουργία {Fmt.Uptime(s.UptimeSeconds)}"
-
-        If r IsNot Nothing Then
-            tileCpu.SetValue(Fmt.Percent(r.CpuPercent), $"{s.CpuCores} πυρήνες", Level(r.CpuPercent, p.CpuAlertPercent))
-            tileCpu.AddPoint(r.CpuPercent)
-            tileRx.SetValue(Fmt.Speed(r.RxBytesPerSec), "σύνολο " & Fmt.Bytes(s.NetRxBytes), 0)
-            tileRx.AddPoint(r.RxBytesPerSec)
-            tileTx.SetValue(Fmt.Speed(r.TxBytesPerSec), "σύνολο " & Fmt.Bytes(s.NetTxBytes), 0)
-            tileTx.AddPoint(r.TxBytesPerSec)
-        Else
-            tileCpu.SetValue("…", "μέτρηση", 0)
-        End If
-
-        Dim usedKb = s.MemTotalKb - s.MemAvailableKb
-        Dim swapTxt = If(s.SwapTotalKb > 0, $" • swap {Fmt.Percent(s.SwapPercent)}", "")
-        tileRam.SetValue(Fmt.Percent(s.RamPercent), $"{Fmt.Bytes(usedKb * 1024.0)} / {Fmt.Bytes(s.MemTotalKb * 1024.0)}{swapTxt}", Level(s.RamPercent, p.RamAlertPercent))
-        tileRam.AddPoint(s.RamPercent)
-
-        Dim worst = s.Disks.OrderByDescending(Function(d) d.UsedPercent).FirstOrDefault()
-        If worst IsNot Nothing Then
-            tileDisk.SetValue(Fmt.Percent(worst.UsedPercent), $"{worst.Mount} • ελεύθερα {Fmt.Bytes(worst.AvailBytes)}", Level(worst.UsedPercent, p.DiskAlertPercent))
-            tileDisk.AddPoint(worst.UsedPercent)
-        End If
-
-        Dim cores = Math.Max(1, s.CpuCores)
-        tileLoad.SetValue(s.Load1.ToString("0.00"), $"5′ {s.Load5:0.00} • 15′ {s.Load15:0.00}",
-                          If(s.Load1 >= cores * 1.5, 2, If(s.Load1 >= cores, 1, 0)))
-        tileLoad.AddPoint(s.Load1)
-
-        lvDisks.BeginUpdate()
-        lvDisks.Items.Clear()
-        For Each d In s.Disks
-            Dim it As New ListViewItem({d.Mount, d.Device, Fmt.Bytes(d.SizeBytes), Fmt.Bytes(d.UsedBytes), Fmt.Bytes(d.AvailBytes), Fmt.Percent(d.UsedPercent)})
-            If d.UsedPercent >= p.DiskAlertPercent Then it.ForeColor = Color.Firebrick
-            lvDisks.Items.Add(it)
-        Next
-        lvDisks.EndUpdate()
-
-        Dim cpuTxt = If(r IsNot Nothing, Fmt.Percent(r.CpuPercent), "…")
-        Dim tip = $"{p.Name}: CPU {cpuTxt} • RAM {Fmt.Percent(s.RamPercent)}"
-        tray.Text = If(tip.Length > 127, tip.Substring(0, 127), tip)
-    End Sub
-
-    Private Shared Function Level(value As Double, limit As Integer) As Integer
-        If value >= limit Then Return 2
-        If value >= limit - 10 Then Return 1
-        Return 0
-    End Function
-
     Private Sub HandleAlerts(events As List(Of AlertEvent))
         For Each ev In events
-            Dim it As New ListViewItem({DateTime.Now.ToString("dd/MM HH:mm:ss"), ev.Title, ev.Message})
-            it.ForeColor = If(ev.IsProblem, Color.Firebrick, Color.SeaGreen)
-            lvAlerts.Items.Insert(0, it)
+            pageAlerts.Add(ev)
             tray.ShowBalloonTip(8000, ev.Title, ev.Message, If(ev.IsProblem, ToolTipIcon.Warning, ToolTipIcon.Info))
         Next
-        While lvAlerts.Items.Count > 500
-            lvAlerts.Items.RemoveAt(lvAlerts.Items.Count - 1)
-        End While
     End Sub
 
-    ' ================= services =================
+    ' ================= terminal & desktop =================
 
-    Private Async Function RefreshServicesAsync() As Task
+    Private Sub OpenTerminal()
+        If _active Is Nothing Then Return
+        Try
+            Launchers.OpenTerminal(_active, _profiles)
+        Catch ex As Exception
+            MessageBox.Show(Me, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        End Try
+    End Sub
+
+    Private Async Function DetectDesktopAsync() As Task(Of DesktopInfo)
+        Dim session = _session
+        If session Is Nothing Then Return Nothing
+        Try
+            Dim res = Await session.RunAsync(Desktop.DetectCommand, TimeSpan.FromSeconds(15), _cts.Token)
+            If session IsNot _session Then Return Nothing
+            _desktop = Desktop.Parse(res.Output)
+            pageOverview.ShowDesktop(_desktop)
+            Return _desktop
+        Catch ex As Exception
+            Return Nothing
+        End Try
+    End Function
+
+    Private Async Function OpenDesktopAsync() As Task
         Dim session = _session
         If session Is Nothing Then Return
-        btnSvcRefresh.Enabled = False
+        btnDesktop.Enabled = False
         Try
-            Dim res = Await session.RunAsync(Services.ListCommand, TimeSpan.FromSeconds(20), _cts.Token)
-            If session IsNot _session Then Return
-            _services = Services.ParseUnits(res.Output)
-            FillServices()
-        Catch ex As OperationCanceledException
-        Catch ex As Exception
-            MessageBox.Show(Me, "Δεν φορτώθηκαν οι υπηρεσίες: " & Friendly(ex), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning)
-        Finally
-            UpdateButtons()
-        End Try
-    End Function
-
-    Private Sub FillServices()
-        Dim selected = SelectedUnit()
-        Dim q = txtFilter.Text.Trim()
-        lvSvc.BeginUpdate()
-        lvSvc.Items.Clear()
-        For Each u In _services
-            If chkOnlyActive.Checked AndAlso u.Active <> "active" AndAlso u.Active <> "failed" AndAlso u.Active <> "activating" Then Continue For
-            If q.Length > 0 AndAlso u.Unit.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0 AndAlso
-               u.Description.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0 Then Continue For
-            Dim it As New ListViewItem({u.Unit, u.Active, u.SubState, u.Description}) With {.Tag = u}
-            If u.Active = "failed" Then
-                it.ForeColor = Color.Firebrick
-            ElseIf u.Active <> "active" Then
-                it.ForeColor = SystemColors.GrayText
+            Dim d = Await DetectDesktopAsync()
+            If d Is Nothing Then
+                MessageBox.Show(Me, "Δεν ήταν δυνατός ο έλεγχος του server.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                Return
             End If
-            lvSvc.Items.Add(it)
-            If u.Unit = selected Then it.Selected = True
-        Next
-        lvSvc.EndUpdate()
-        UpdateButtons()
-    End Sub
 
-    Private Function SelectedUnit() As String
-        If lvSvc.SelectedItems.Count <> 1 Then Return Nothing
-        Return DirectCast(lvSvc.SelectedItems(0).Tag, ServiceUnit).Unit
-    End Function
-
-    Private Async Function ServiceActionAsync(action As ServiceAction) As Task
-        Dim unit = SelectedUnit()
-        Dim session = _session
-        If unit Is Nothing OrElse session Is Nothing Then Return
-
-        Dim verb = If(action = ServiceAction.Start, "εκκίνηση", If(action = ServiceAction.Stop, "διακοπή", "επανεκκίνηση"))
-        Dim warn = ""
-        If action <> ServiceAction.Start AndAlso (unit.StartsWith("ssh", StringComparison.Ordinal) OrElse unit.StartsWith("sshd", StringComparison.Ordinal)) Then
-            warn = Environment.NewLine & Environment.NewLine & "Προσοχή: αυτή είναι η υπηρεσία SSH. Αν σταματήσει, θα χάσετε την πρόσβαση στον server μέχρι να την ξεκινήσετε από την κονσόλα του Oracle."
-        End If
-        If action <> ServiceAction.Start Then
-            If MessageBox.Show(Me, $"Να γίνει {verb} της υπηρεσίας {unit};{warn}", Text, MessageBoxButtons.YesNo,
-                               If(warn.Length > 0, MessageBoxIcon.Warning, MessageBoxIcon.Question), MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then Return
-        End If
-
-        UseWaitCursor = True
-        Try
-            Dim res = Await session.RunAsync(Services.ActionCommand(action, unit), TimeSpan.FromSeconds(60), _cts.Token)
-            If res.ExitCode <> 0 Then
-                Dim msg = (res.Output & " " & res.Error).Trim()
-                If msg.Contains("password is required", StringComparison.OrdinalIgnoreCase) OrElse msg.Contains("a terminal is required", StringComparison.OrdinalIgnoreCase) Then
-                    msg = "Ο χρήστης χρειάζεται sudo χωρίς κωδικό για να ελέγχει υπηρεσίες." & Environment.NewLine & msg
+            If Not d.HasDesktop OrElse Not d.XrdpInstalled Then
+                Dim pw As String
+                Using f As New DesktopSetupForm(_active.User)
+                    If f.ShowDialog(Me) <> DialogResult.OK Then Return
+                    pw = f.NewPassword
+                End Using
+                Dim code = Await RunOnCommandsPageAsync("Εγκατάσταση desktop (XFCE + xrdp)", Desktop.InstallScript(_active.User, pw))
+                If code <> 0 Then
+                    If code <> -1 Then MessageBox.Show(Me, "Η εγκατάσταση δεν ολοκληρώθηκε. Δείτε τα μηνύματα στη σελίδα Εντολές.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                    Return
                 End If
-                MessageBox.Show(Me, $"Η {verb} απέτυχε:{Environment.NewLine}{msg}", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                d = Await DetectDesktopAsync()
+                If d Is Nothing OrElse Not d.Ready Then Return
+            ElseIf Not d.XrdpActive Then
+                If MessageBox.Show(Me, "Το desktop υπάρχει αλλά το xrdp είναι σταματημένο. Να ξεκινήσει;", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) <> DialogResult.Yes Then Return
+                If Await RunOnCommandsPageAsync("Εκκίνηση xrdp", Desktop.StartXrdpCommand) <> 0 Then Return
+                d = Await DetectDesktopAsync()
+                If d Is Nothing OrElse Not d.Ready Then Return
             End If
-        Catch ex As OperationCanceledException
-        Catch ex As Exception
-            MessageBox.Show(Me, Friendly(ex), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning)
-        Finally
-            UseWaitCursor = False
-        End Try
-        Await RefreshServicesAsync()
-    End Function
 
-    Private Async Function ShowLogsAsync() As Task
-        Dim unit = SelectedUnit()
-        Dim session = _session
-        If unit Is Nothing OrElse session Is Nothing Then Return
-        UseWaitCursor = True
-        Try
-            Dim res = Await session.RunAsync(Services.LogsCommand(unit, 300), TimeSpan.FromSeconds(30), _cts.Token)
-            Using f As New LogForm("Logs — " & unit, res.Output)
-                f.ShowDialog(Me)
-            End Using
-        Catch ex As OperationCanceledException
-        Catch ex As Exception
-            MessageBox.Show(Me, Friendly(ex), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning)
+            If d.ExposedToNetwork Then
+                Dim answer = MessageBox.Show(Me, "Το xrdp του server ακούει σε όλο το δίκτυο, όχι μόνο τοπικά. Αν η θύρα 3389 είναι ανοιχτή στο Oracle Cloud, " &
+                                             "μπορεί να δεχτεί επιθέσεις από το internet." & Environment.NewLine & Environment.NewLine &
+                                             "Να ρυθμιστεί ώστε να ακούει μόνο τοπικά; Η σύνδεση από αυτή την εφαρμογή θα συνεχίσει να δουλεύει.",
+                                             Text, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning)
+                If answer = DialogResult.Cancel Then Return
+                If answer = DialogResult.Yes Then
+                    Await RunOnCommandsPageAsync("Το xrdp μόνο τοπικά", Desktop.LocalOnlyFixScript)
+                    Await DetectDesktopAsync()
+                End If
+            End If
+
+            Dim port = Await Task.Run(Function() session.StartTunnel(Desktop.RdpPort))
+            Launchers.OpenRemoteDesktop(port)
+            SetStatus($"Desktop ανοιχτό μέσω SSH (127.0.0.1:{port})", Theme.Success)
+        Catch ex As Exception When Not TypeOf ex Is OperationCanceledException
+            MessageBox.Show(Me, "Δεν άνοιξε το desktop: " & Friendly(ex), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning)
         Finally
-            UseWaitCursor = False
+            btnDesktop.Enabled = _session IsNot Nothing
         End Try
     End Function
 
@@ -573,7 +577,7 @@ Public Class MainForm
     Protected Overrides Sub OnFormClosed(e As FormClosedEventArgs)
         pollTimer.Stop()
         _showWait?.Unregister(Nothing)
-        _cts?.Cancel()
+        _cts.Cancel()
         _session?.Dispose()
         tray.Visible = False
         tray.Dispose()

@@ -10,13 +10,13 @@
     <MyType>WindowsFormsWithCustomSubMain</MyType>
     <OptionStrict>On</OptionStrict>
     <OptionInfer>On</OptionInfer>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Product>Oracle Server Dashboard</Product>
     <Company>polemarxos</Company>
     <Description>Παρακολούθηση Linux server μέσω SSH</Description>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <NoWarn>$(NoWarn);WFO5001;WFO5002</NoWarn>
+    <NoWarn>$(NoWarn);WFO5001;WFO5002;WFO1000</NoWarn>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
 

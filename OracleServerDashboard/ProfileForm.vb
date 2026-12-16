@@ -14,7 +14,7 @@ Public Class ProfileForm
     Private ReadOnly txtUser As New TextBox()
     Private ReadOnly cboAuth As New ComboBox() With {.DropDownStyle = ComboBoxStyle.DropDownList}
     Private ReadOnly txtKey As New TextBox()
-    Private ReadOnly btnBrowse As New Button() With {.Text = "…", .Width = 36}
+    Private ReadOnly btnBrowse As Button = MakeButton("Αναζήτηση…", ButtonKind.Secondary)
     Private ReadOnly lblSecret As New Label() With {.AutoSize = True, .Anchor = AnchorStyles.Left}
     Private ReadOnly txtSecret As New TextBox() With {.UseSystemPasswordChar = True}
     Private ReadOnly chkClearSecret As New CheckBox() With {.Text = "Σβήσε τον αποθηκευμένο", .AutoSize = True}
@@ -25,7 +25,7 @@ Public Class ProfileForm
     Private ReadOnly chkOffline As New CheckBox() With {.Text = "Ειδοποίηση όταν ο server δεν απαντά", .AutoSize = True}
     Private ReadOnly chkFailed As New CheckBox() With {.Text = "Ειδοποίηση όταν μια υπηρεσία αποτύχει (failed)", .AutoSize = True}
     Private ReadOnly lblFp As New Label() With {.AutoSize = True, .MaximumSize = New Size(420, 0)}
-    Private ReadOnly btnForgetFp As New Button() With {.Text = "Ξέχνα το κλειδί του server", .AutoSize = True}
+    Private ReadOnly btnForgetFp As Button = MakeButton("Ξέχνα το κλειδί του server", ButtonKind.Secondary)
 
     Public Sub New(profile As ServerProfile, isNew As Boolean)
         _p = profile
@@ -36,7 +36,8 @@ Public Class ProfileForm
         StartPosition = FormStartPosition.CenterParent
         AutoScaleDimensions = New SizeF(96.0F, 96.0F)
         AutoScaleMode = AutoScaleMode.Dpi
-        Font = New Font("Segoe UI", 9.0F)
+        Font = Theme.UiFont
+        BackColor = Theme.Surface
         AutoSize = True
         AutoSizeMode = AutoSizeMode.GrowAndShrink
         Padding = New Padding(0, 0, 12, 12)
@@ -75,8 +76,10 @@ Public Class ProfileForm
         AddRow(t, "Κλειδί server", lblFp)
         AddRow(t, "", btnForgetFp)
 
-        Dim ok As New Button() With {.Text = "Αποθήκευση", .AutoSize = True, .DialogResult = DialogResult.None}
-        Dim cancel As New Button() With {.Text = "Άκυρο", .AutoSize = True, .DialogResult = DialogResult.Cancel}
+        Dim ok = MakeButton("Αποθήκευση", ButtonKind.Primary)
+        Dim cancel = MakeButton("Άκυρο", ButtonKind.Secondary)
+        cancel.DialogResult = DialogResult.Cancel
+        cancel.Margin = Padding.Empty
         Dim buttons As New FlowLayoutPanel() With {.FlowDirection = FlowDirection.RightToLeft, .AutoSize = True, .Dock = DockStyle.Fill, .Margin = New Padding(0, 10, 0, 0)}
         buttons.Controls.Add(cancel) : buttons.Controls.Add(ok)
         t.Controls.Add(New Label()) : t.Controls.Add(buttons)
@@ -103,6 +106,8 @@ Public Class ProfileForm
         AddHandler btnForgetFp.Click,
             Sub()
                 _p.HostKeySha256 = ""
+                _p.HostKeyAlgorithm = ""
+                _p.HostKeyBase64 = ""
                 ShowFingerprint()
             End Sub
         AddHandler ok.Click, Sub() SaveAndClose()
@@ -162,6 +167,8 @@ Public Class ProfileForm
         ' A different host means a different server key.
         If Not String.Equals(_p.Host, host, StringComparison.OrdinalIgnoreCase) OrElse _p.Port <> CInt(numPort.Value) Then
             _p.HostKeySha256 = ""
+            _p.HostKeyAlgorithm = ""
+            _p.HostKeyBase64 = ""
         End If
 
         _p.Name = If(txtName.Text.Trim().Length > 0, txtName.Text.Trim(), host)

@@ -20,7 +20,7 @@ Public Module Program
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2)
             Application.EnableVisualStyles()
             Application.SetCompatibleTextRenderingDefault(False)
-            Application.SetColorMode(SystemColorMode.System)
+            Application.SetColorMode(SystemColorMode.Classic)
             Application.Run(New MainForm(EventWaitHandleFor()))
         End Using
     End Sub

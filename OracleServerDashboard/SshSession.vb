@@ -20,8 +20,9 @@ Public Class HostKeyChangedException
 End Class
 
 ''' <summary>
-''' One SSH connection, kept open between polls. Calls are serialised, so a service restart
-''' and a poll never run on the channel at the same time.
+''' One SSH connection, kept open between polls. Commands run on their own channels, so a long
+''' command (an install) and the regular polls can run at the same time. File transfers use a
+''' separate SFTP connection with the same login and the same host key check.
 ''' </summary>
 Public NotInheritable Class SshSession
     Implements IDisposable
@@ -31,12 +32,15 @@ Public NotInheritable Class SshSession
 
     Private ReadOnly _profile As ServerProfile
     Private ReadOnly _trust As TrustNewHostKey
-    Private ReadOnly _lock As New SemaphoreSlim(1, 1)
+    Private ReadOnly _connectLock As New Object()
     Private _client As SshClient
+    Private _sftp As SftpClient
+    Private _forward As ForwardedPortLocal
     Private _hostKeyError As Exception
+    Private _disposed As Boolean
 
-    ''' <summary>Set when the user trusted a new server key during Connect (caller saves the profile).</summary>
-    Public Property NewlyTrustedFingerprint As String
+    ''' <summary>Set when the profile got a newly trusted host key (caller saves profiles.json once).</summary>
+    Public Property ProfileChanged As Boolean
 
     Public Sub New(profile As ServerProfile, trust As TrustNewHostKey)
         _profile = profile
@@ -45,16 +49,18 @@ Public NotInheritable Class SshSession
 
     Public ReadOnly Property IsConnected As Boolean
         Get
-            Return _client IsNot Nothing AndAlso _client.IsConnected
+            Dim c = _client
+            Return c IsNot Nothing AndAlso c.IsConnected
         End Get
     End Property
 
+    ' ---------------- commands ----------------
+
     Public Function RunAsync(command As String, timeout As TimeSpan, ct As CancellationToken) As Task(Of CommandResult)
-        Return Task.Run(Async Function()
-                            Await _lock.WaitAsync(ct).ConfigureAwait(False)
+        Return Task.Run(Function()
+                            Dim client = GetClient()
                             Try
-                                EnsureConnected()
-                                Using cmd = _client.CreateCommand(command)
+                                Using cmd = client.CreateCommand(command)
                                     cmd.CommandTimeout = timeout
                                     cmd.Execute()
                                     Dim exitObj As Object = cmd.ExitStatus
@@ -63,23 +69,120 @@ Public NotInheritable Class SshSession
                                         .Output = If(cmd.Result, ""),
                                         .Error = If(cmd.Error, "")}
                                 End Using
-                            Catch ex As Exception When TypeOf ex Is SshConnectionException OrElse
-                                                       TypeOf ex Is System.Net.Sockets.SocketException OrElse
-                                                       TypeOf ex Is SshOperationTimeoutException OrElse
-                                                       TypeOf ex Is ObjectDisposedException
-                                ' Drop the broken connection; the next call reconnects.
-                                DropClient()
+                            Catch ex As Exception When IsConnectionProblem(ex)
+                                DropClient(client)
                                 Throw
-                            Finally
-                                _lock.Release()
                             End Try
                         End Function, ct)
     End Function
 
-    Private Sub EnsureConnected()
-        If IsConnected Then Return
-        DropClient()
+    ''' <summary>Runs a command and hands its output over piece by piece while it runs. Returns the exit code.</summary>
+    Public Function RunStreamingAsync(command As String, onOutput As Action(Of String), ct As CancellationToken) As Task(Of Integer)
+        Return Task.Run(Async Function()
+                            Dim client = GetClient()
+                            Try
+                                Using cmd = client.CreateCommand(command)
+                                    Dim exec = cmd.ExecuteAsync(ct)
+                                    Dim reader = Task.Run(Sub() Pump(cmd.OutputStream, onOutput))
+                                    Dim failure As Exception = Nothing
+                                    Try
+                                        Await exec.ConfigureAwait(False)
+                                    Catch ex As Exception
+                                        failure = ex
+                                    End Try
+                                    ' The stream ends with the command; don't hang if a cancelled channel leaves it open.
+                                    Await Task.WhenAny(reader, Task.Delay(3000)).ConfigureAwait(False)
+                                    If failure IsNot Nothing Then Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure)
+                                    Dim exitObj As Object = cmd.ExitStatus
+                                    Return If(exitObj Is Nothing, -1, CInt(exitObj))
+                                End Using
+                            Catch ex As Exception When IsConnectionProblem(ex)
+                                DropClient(client)
+                                Throw
+                            End Try
+                        End Function, ct)
+    End Function
 
+    Private Shared Sub Pump(stream As IO.Stream, onOutput As Action(Of String))
+        Dim buf(16383) As Byte
+        Dim chars(16384) As Char
+        Dim dec = System.Text.Encoding.UTF8.GetDecoder()
+        Try
+            Do
+                Dim n = stream.Read(buf, 0, buf.Length)
+                If n <= 0 Then Exit Do
+                Dim c = dec.GetChars(buf, 0, n, chars, 0, False)
+                If c > 0 Then onOutput(New String(chars, 0, c))
+            Loop
+        Catch ex As Exception When TypeOf ex Is ObjectDisposedException OrElse TypeOf ex Is IO.IOException
+            ' channel closed
+        End Try
+    End Sub
+
+    ' ---------------- desktop tunnel ----------------
+
+    ''' <summary>
+    ''' Forwards a local port on 127.0.0.1 to a port on the server's own localhost through SSH.
+    ''' Returns the local port. Nothing is opened on the internet side.
+    ''' </summary>
+    Public Function StartTunnel(remotePort As Integer) As Integer
+        SyncLock _connectLock
+            Dim client = GetClientLocked()
+            If _forward IsNot Nothing AndAlso _forward.IsStarted Then Return CInt(_forward.BoundPort)
+            Dim fp As New ForwardedPortLocal("127.0.0.1", 0UI, "127.0.0.1", CUInt(remotePort))
+            AddHandler fp.Exception, Sub(s, e)
+                                         ' a broken RDP stream should not crash the app
+                                     End Sub
+            client.AddForwardedPort(fp)
+            fp.Start()
+            _forward = fp
+            Return CInt(fp.BoundPort)
+        End SyncLock
+    End Function
+
+    ' ---------------- files ----------------
+
+    ''' <summary>The SFTP connection, opened on first use and kept for the session.</summary>
+    Public Function GetSftp() As SftpClient
+        SyncLock _connectLock
+            If _disposed Then Throw New ObjectDisposedException(NameOf(SshSession))
+            If _sftp IsNot Nothing AndAlso _sftp.IsConnected Then Return _sftp
+            DisposeQuietly(_sftp)
+            _sftp = Nothing
+            Dim s As New SftpClient(BuildConnectionInfo()) With {.KeepAliveInterval = TimeSpan.FromSeconds(30)}
+            ConnectChecked(s)
+            s.OperationTimeout = TimeSpan.FromSeconds(30)
+            _sftp = s
+            Return s
+        End SyncLock
+    End Function
+
+    Public Sub ResetSftp()
+        SyncLock _connectLock
+            DisposeQuietly(_sftp)
+            _sftp = Nothing
+        End SyncLock
+    End Sub
+
+    ' ---------------- connection ----------------
+
+    Private Function GetClient() As SshClient
+        SyncLock _connectLock
+            Return GetClientLocked()
+        End SyncLock
+    End Function
+
+    Private Function GetClientLocked() As SshClient
+        If _disposed Then Throw New ObjectDisposedException(NameOf(SshSession))
+        If _client IsNot Nothing AndAlso _client.IsConnected Then Return _client
+        DisposeClientLocked()
+        Dim c As New SshClient(BuildConnectionInfo()) With {.KeepAliveInterval = TimeSpan.FromSeconds(30)}
+        ConnectChecked(c)
+        _client = c
+        Return c
+    End Function
+
+    Private Function BuildConnectionInfo() As ConnectionInfo
         Dim methods As New List(Of AuthenticationMethod)
         Dim secretText = Secret.Unprotect(_profile.ProtectedSecret)
         If _profile.Auth = AuthMode.PrivateKey Then
@@ -99,11 +202,11 @@ Public NotInheritable Class SshSession
                 End Sub
             methods.Add(kbd)
         End If
+        Return New ConnectionInfo(_profile.Host.Trim(), _profile.Port, _profile.User, methods.ToArray()) With {
+            .Timeout = TimeSpan.FromSeconds(10)}
+    End Function
 
-        Dim info As New ConnectionInfo(_profile.Host.Trim(), _profile.Port, _profile.User, methods.ToArray()) With {
-            .Timeout = TimeSpan.FromSeconds(10)
-        }
-        Dim c As New SshClient(info) With {.KeepAliveInterval = TimeSpan.FromSeconds(30)}
+    Private Sub ConnectChecked(c As BaseClient)
         _hostKeyError = Nothing
         AddHandler c.HostKeyReceived, AddressOf OnHostKey
         Try
@@ -115,7 +218,6 @@ Public NotInheritable Class SshSession
             c.Dispose()
             Throw
         End Try
-        _client = c
     End Sub
 
     Private Sub OnHostKey(sender As Object, e As HostKeyEventArgs)
@@ -124,13 +226,15 @@ Public NotInheritable Class SshSession
         If String.IsNullOrEmpty(saved) Then
             If _trust IsNot Nothing AndAlso _trust(fp) Then
                 _profile.HostKeySha256 = fp
-                NewlyTrustedFingerprint = fp
+                RememberKey(e)
                 e.CanTrust = True
             Else
                 _hostKeyError = New OperationCanceledException("Η σύνδεση ακυρώθηκε: δεν εμπιστευτήκατε το κλειδί του server.")
                 e.CanTrust = False
             End If
         ElseIf String.Equals(saved, fp, StringComparison.Ordinal) Then
+            ' Profiles from 1.0.0 have only the fingerprint: keep the key too, for the terminal.
+            If String.IsNullOrEmpty(_profile.HostKeyBase64) Then RememberKey(e)
             e.CanTrust = True
         Else
             _hostKeyError = New HostKeyChangedException(saved, fp)
@@ -138,7 +242,31 @@ Public NotInheritable Class SshSession
         End If
     End Sub
 
-    Private Sub DropClient()
+    Private Sub RememberKey(e As HostKeyEventArgs)
+        _profile.HostKeyAlgorithm = e.HostKeyName
+        _profile.HostKeyBase64 = Convert.ToBase64String(e.HostKey)
+        ProfileChanged = True
+    End Sub
+
+    Private Shared Function IsConnectionProblem(ex As Exception) As Boolean
+        Return TypeOf ex Is SshConnectionException OrElse TypeOf ex Is System.Net.Sockets.SocketException OrElse
+               TypeOf ex Is SshOperationTimeoutException OrElse TypeOf ex Is ObjectDisposedException
+    End Function
+
+    Private Sub DropClient(broken As SshClient)
+        SyncLock _connectLock
+            If _client Is broken Then DisposeClientLocked()
+        End SyncLock
+    End Sub
+
+    Private Sub DisposeClientLocked()
+        If _forward IsNot Nothing Then
+            Try
+                _forward.Stop()
+            Catch
+            End Try
+            _forward = Nothing
+        End If
         Dim c = _client
         _client = Nothing
         If c Is Nothing Then Return
@@ -146,12 +274,23 @@ Public NotInheritable Class SshSession
             If c.IsConnected Then c.Disconnect()
         Catch
         End Try
-        c.Dispose()
+        DisposeQuietly(c)
+    End Sub
+
+    Private Shared Sub DisposeQuietly(d As IDisposable)
+        Try
+            d?.Dispose()
+        Catch
+        End Try
     End Sub
 
     Public Sub Dispose() Implements IDisposable.Dispose
-        ' The semaphore is not disposed: a running command may still release it.
-        DropClient()
+        SyncLock _connectLock
+            _disposed = True
+            DisposeClientLocked()
+            DisposeQuietly(_sftp)
+            _sftp = Nothing
+        End SyncLock
     End Sub
 
 End Class
