@@ -122,6 +122,9 @@ Public Class MainForm
         Dim headGrid As New TableLayoutPanel() With {.Dock = DockStyle.Fill, .ColumnCount = 2, .RowCount = 1, .BackColor = Theme.Surface, .Margin = Padding.Empty}
         headGrid.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
         headGrid.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))
+        ' One row that fills the header height: without it the row grows to the left panel's default
+        ' height (100 px) and the right-hand buttons are centred below the visible header.
+        headGrid.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
         Dim leftFlow As New FlowLayoutPanel() With {.Dock = DockStyle.Fill, .WrapContents = False, .BackColor = Theme.Surface, .Margin = Padding.Empty}
         Dim logo As New PictureBox() With {.Size = New Size(28, 28), .SizeMode = PictureBoxSizeMode.Zoom, .Image = Icon.ToBitmap(), .Margin = New Padding(0, 2, 10, 0)}
         Dim title As New Label() With {.Text = "Oracle Server Dashboard", .AutoSize = True, .Font = Theme.TitleFont, .ForeColor = Theme.Text, .Margin = New Padding(0, 3, 20, 0)}
