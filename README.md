@@ -1,8 +1,8 @@
 <p align="center"><img src="assets/icon.png" width="96" alt=""></p>
 
-# Server Dashboard
+# Oracle Server Dashboard
 
-Μικρή εφαρμογή Windows (VB.NET, .NET 10) που παρακολουθεί έναν Linux server μέσω SSH, π.χ. ένα VM στο Oracle Cloud. Δεν χρειάζεται να εγκαταστήσετε τίποτα στον server.
+Μικρή εφαρμογή Windows (VB.NET, .NET 10) που παρακολουθεί έναν Linux server μέσω SSH, φτιαγμένη για VM στο Oracle Cloud. Δουλεύει και με οποιονδήποτε άλλο Linux server με SSH. Δεν χρειάζεται να εγκαταστήσετε τίποτα στον server.
 
 ## Τι κάνει
 
@@ -23,8 +23,8 @@
 
 Από τα [Releases](../../releases):
 
-- `ServerDashboard.exe` — μικρό αρχείο, χρειάζεται το [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
-- `ServerDashboard-standalone.exe` — δουλεύει χωρίς εγκατάσταση .NET.
+- `OracleServerDashboard.exe` — μικρό αρχείο, χρειάζεται το [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
+- `OracleServerDashboard-standalone.exe` — δουλεύει χωρίς εγκατάσταση .NET.
 
 ## Πρώτη σύνδεση (Oracle Cloud)
 
@@ -47,7 +47,7 @@
 
 ## Πόσο γράφει στον δίσκο
 
-Σχεδόν τίποτα. Οι ρυθμίσεις (`%AppData%\ServerDashboard\profiles.json`, λίγα KB) γράφονται μόνο όταν αποθηκεύετε ή διαγράφετε έναν server. Το ιστορικό των γραφημάτων και οι ειδοποιήσεις μένουν μόνο στη μνήμη και χάνονται όταν κλείσει η εφαρμογή.
+Σχεδόν τίποτα. Οι ρυθμίσεις (`%AppData%\OracleServerDashboard\profiles.json`, λίγα KB) γράφονται μόνο όταν αποθηκεύετε ή διαγράφετε έναν server. Το ιστορικό των γραφημάτων και οι ειδοποιήσεις μένουν μόνο στη μνήμη και χάνονται όταν κλείσει η εφαρμογή.
 
 ## Τι τρέχει στον server
 
@@ -56,8 +56,8 @@
 ## Build
 
 ```
-dotnet build ServerDashboard/ServerDashboard.vbproj -r win-x64
-dotnet test tests/ServerDashboard.Tests/ServerDashboard.Tests.vbproj
+dotnet build OracleServerDashboard/OracleServerDashboard.vbproj -r win-x64
+dotnet test tests/OracleServerDashboard.Tests/OracleServerDashboard.Tests.vbproj
 ```
 
 Σε Linux προσθέστε `-p:EnableWindowsTargeting=true` στο build. Τα tests ελέγχουν τον κώδικα χωρίς γραφικά (ανάγνωση μετρήσεων, υπηρεσίες, ειδοποιήσεις, αποθήκευση) και τρέχουν σε κάθε λειτουργικό.

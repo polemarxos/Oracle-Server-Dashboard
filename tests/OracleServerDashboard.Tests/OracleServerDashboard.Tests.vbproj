@@ -2,14 +2,14 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <RootNamespace>ServerDashboard.Tests</RootNamespace>
+    <RootNamespace>OracleServerDashboard.Tests</RootNamespace>
     <IsPackable>false</IsPackable>
     <OptionStrict>On</OptionStrict>
   </PropertyGroup>
 
   <ItemGroup>
     <!-- Test the app's non-UI code directly, so tests run on Linux and in CI. -->
-    <Compile Include="..\..\ServerDashboard\Core\*.vb" Link="Core\%(Filename)%(Extension)" />
+    <Compile Include="..\..\OracleServerDashboard\Core\*.vb" Link="Core\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

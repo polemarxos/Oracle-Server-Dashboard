@@ -3,7 +3,7 @@ Option Explicit On
 
 Imports System.Threading
 Imports Renci.SshNet.Common
-Imports ServerDashboard.Core
+Imports OracleServerDashboard.Core
 
 Public Class MainForm
     Inherits Form
@@ -59,7 +59,7 @@ Public Class MainForm
 
     Public Sub New(showSignal As EventWaitHandle)
         _showSignal = showSignal
-        Text = "Server Dashboard"
+        Text = "Oracle Server Dashboard"
         Icon = Program.AppIcon()
         AutoScaleDimensions = New SizeF(96.0F, 96.0F)
         AutoScaleMode = AutoScaleMode.Dpi
@@ -164,7 +164,7 @@ Public Class MainForm
 
         ' Tray
         tray.Icon = Icon
-        tray.Text = "Server Dashboard"
+        tray.Text = "Oracle Server Dashboard"
         tray.Visible = True
         Dim menu As New ContextMenuStrip()
         menu.Items.Add("Εμφάνιση", Nothing, Sub() ShowFromTray())
@@ -297,7 +297,7 @@ Public Class MainForm
         If s IsNot Nothing Then Task.Run(Sub() s.Dispose())
         lblStatus.Text = "Αποσυνδεδεμένο"
         lblUpdated.Text = ""
-        tray.Text = "Server Dashboard"
+        tray.Text = "Oracle Server Dashboard"
         UpdateButtons()
     End Sub
 
@@ -378,7 +378,7 @@ Public Class MainForm
 
     Private Sub SetOfflineLook()
         tileCpu.SetValue("—", "Χωρίς απάντηση", 2)
-        tray.Text = "Server Dashboard — χωρίς απάντηση"
+        tray.Text = "Oracle Server Dashboard: χωρίς απάντηση"
     End Sub
 
     ' ================= showing data =================
@@ -563,7 +563,7 @@ Public Class MainForm
             Hide()
             If Not _trayHintShown Then
                 _trayHintShown = True
-                tray.ShowBalloonTip(5000, "Server Dashboard", "Η παρακολούθηση συνεχίζεται εδώ. Δεξί κλικ → Έξοδος για τερματισμό.", ToolTipIcon.Info)
+                tray.ShowBalloonTip(5000, "Oracle Server Dashboard", "Η παρακολούθηση συνεχίζεται εδώ. Δεξί κλικ → Έξοδος για τερματισμό.", ToolTipIcon.Info)
             End If
             Return
         End If

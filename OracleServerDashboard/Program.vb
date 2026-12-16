@@ -9,7 +9,7 @@ Public Module Program
     Public Sub Main()
         ' One copy at a time: a second start just brings the first window forward.
         Dim createdNew As Boolean
-        Using mtx As New Mutex(True, "polemarxos.ServerDashboard", createdNew)
+        Using mtx As New Mutex(True, "polemarxos.OracleServerDashboard", createdNew)
             If Not createdNew Then
                 Using ev = EventWaitHandleFor()
                     ev.Set()
@@ -26,7 +26,7 @@ Public Module Program
     End Sub
 
     Private Function EventWaitHandleFor() As EventWaitHandle
-        Return New EventWaitHandle(False, EventResetMode.AutoReset, "polemarxos.ServerDashboard.Show")
+        Return New EventWaitHandle(False, EventResetMode.AutoReset, "polemarxos.OracleServerDashboard.Show")
     End Function
 
     Public Function AppIcon() As Icon

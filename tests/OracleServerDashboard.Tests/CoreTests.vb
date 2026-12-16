@@ -1,7 +1,7 @@
 Option Strict On
 
 Imports System.IO
-Imports ServerDashboard.Tests.Core
+Imports OracleServerDashboard.Tests.Core
 Imports Xunit
 
 Public Class ParserTests

@@ -4,7 +4,7 @@ Option Explicit On
 Imports System.Threading
 Imports Renci.SshNet
 Imports Renci.SshNet.Common
-Imports ServerDashboard.Core
+Imports OracleServerDashboard.Core
 
 Public Class CommandResult
     Public Property ExitCode As Integer

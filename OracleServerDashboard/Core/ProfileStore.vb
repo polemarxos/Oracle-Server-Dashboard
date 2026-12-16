@@ -22,7 +22,7 @@ Namespace Core
 
         Public Shared Function DefaultPath() As String
             Return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                                "ServerDashboard", "profiles.json")
+                                "OracleServerDashboard", "profiles.json")
         End Function
 
         Public Function Load() As List(Of ServerProfile)

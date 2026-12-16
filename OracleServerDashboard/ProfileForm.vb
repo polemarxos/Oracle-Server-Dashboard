@@ -1,7 +1,7 @@
 Option Strict On
 Option Explicit On
 
-Imports ServerDashboard.Core
+Imports OracleServerDashboard.Core
 
 ''' <summary>Add or edit a server.</summary>
 Public Class ProfileForm

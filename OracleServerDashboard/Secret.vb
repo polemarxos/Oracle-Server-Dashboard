@@ -7,7 +7,7 @@ Imports System.Text
 ''' <summary>Encrypts passwords/passphrases with Windows DPAPI: only the same Windows user on the same PC can read them.</summary>
 Public Module Secret
 
-    Private ReadOnly Entropy As Byte() = Encoding.UTF8.GetBytes("ServerDashboard.v1")
+    Private ReadOnly Entropy As Byte() = Encoding.UTF8.GetBytes("OracleServerDashboard.v1")
 
     Public Function Protect(plain As String) As String
         If String.IsNullOrEmpty(plain) Then Return ""
