@@ -18,17 +18,17 @@ Public Class FilesPage
     Private _busy As Boolean
     Private _transferCts As CancellationTokenSource
 
-    Private ReadOnly btnBack As Button = IconOnly(IcoBack, "Πίσω")
-    Private ReadOnly btnUp As Button = IconOnly(IcoUp, "Επάνω φάκελος")
-    Private ReadOnly btnHome As Button = IconOnly(IcoHome, "Αρχικός φάκελος")
-    Private ReadOnly btnRefresh As Button = IconOnly(IcoRefresh, "Ανανέωση")
-    Private ReadOnly txtPath As New TextBox() With {.BorderStyle = BorderStyle.FixedSingle, .Width = 380, .Margin = New Padding(6, 3, 10, 0), .Font = Theme.UiFont}
+    Private ReadOnly btnBack As Button = IconButton(IcoBack, "Πίσω")
+    Private ReadOnly btnUp As Button = IconButton(IcoUp, "Επάνω φάκελος")
+    Private ReadOnly btnHome As Button = IconButton(IcoHome, "Αρχικός φάκελος")
+    Private ReadOnly btnRefresh As Button = IconButton(IcoRefresh, "Ανανέωση")
+    Private ReadOnly txtPath As New TextBox() With {.BorderStyle = BorderStyle.FixedSingle, .Width = 300, .Margin = New Padding(6, 3, 10, 0), .Font = Theme.UiFont}
     Private ReadOnly chkHidden As New CheckBox() With {.Text = "Κρυφά", .AutoSize = True, .Margin = New Padding(0, 5, 10, 0), .BackColor = Theme.Surface}
     Private ReadOnly btnUpload As Button = MakeButton("Ανέβασμα", ButtonKind.Primary, IcoUpload)
     Private ReadOnly btnDownload As Button = MakeButton("Λήψη", ButtonKind.Secondary, IcoDownload)
-    Private ReadOnly btnNewFolder As Button = MakeButton("Νέος φάκελος", ButtonKind.Secondary, IcoNewFolder)
-    Private ReadOnly btnRename As Button = MakeButton("Μετονομασία", ButtonKind.Secondary, IcoRename)
-    Private ReadOnly btnDelete As Button = MakeButton("Διαγραφή", ButtonKind.Danger, IcoDelete)
+    Private ReadOnly btnNewFolder As Button = IconButton(IcoNewFolder, "Νέος φάκελος", ButtonKind.Secondary)
+    Private ReadOnly btnRename As Button = IconButton(IcoRename, "Μετονομασία (F2)", ButtonKind.Secondary)
+    Private ReadOnly btnDelete As Button = IconButton(IcoDelete, "Διαγραφή (Delete)", ButtonKind.Danger)
     Private ReadOnly lv As New ListView()
     Private ReadOnly icons As New ImageList() With {.ColorDepth = ColorDepth.Depth32Bit, .ImageSize = New Size(16, 16)}
     Private ReadOnly lblStatus As New Label() With {.AutoSize = True, .ForeColor = Theme.Muted, .Margin = New Padding(0, 6, 12, 0), .BackColor = Theme.Surface}
@@ -122,15 +122,6 @@ Public Class FilesPage
         UpdateUi()
     End Sub
 
-    Private Shared Function IconOnly(glyph As String, tip As String) As Button
-        Dim b = MakeButton("", ButtonKind.Ghost, glyph)
-        b.Padding = New Padding(4, 3, 4, 3)
-        b.Margin = New Padding(0, 0, 2, 0)
-        b.AccessibleName = tip
-        Dim t As New ToolTip()
-        t.SetToolTip(b, tip)
-        Return b
-    End Function
 
     Private Function CanDrop(e As DragEventArgs) As Boolean
         Return Connected() AndAlso Not _busy AndAlso _path.Length > 0 AndAlso e.Data.GetDataPresent(DataFormats.FileDrop)

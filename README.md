@@ -4,6 +4,14 @@
 
 Μικρή εφαρμογή Windows (VB.NET, .NET 10) που παρακολουθεί έναν Linux server μέσω SSH, φτιαγμένη για VM στο Oracle Cloud. Δουλεύει και με οποιονδήποτε άλλο Linux server με SSH. Δεν χρειάζεται να εγκαταστήσετε τίποτα στον server (το desktop είναι προαιρετικό).
 
+## Εικόνες
+
+| Επισκόπηση | Υπηρεσίες | Εντολές |
+|---|---|---|
+| [![Επισκόπηση](docs/screenshots/overview.png)](docs/screenshots/overview.png) | [![Υπηρεσίες](docs/screenshots/services.png)](docs/screenshots/services.png) | [![Εντολές](docs/screenshots/commands.png)](docs/screenshots/commands.png) |
+
+*Τα στοιχεία του server στις εικόνες (όνομα, IP, υπηρεσίες) είναι παραδείγματα.*
+
 ## Τι κάνει
 
 - **Επισκόπηση**: CPU, μνήμη (και swap), ο πιο γεμάτος δίσκος, φορτίο, ταχύτητα δικτύου λήψης/αποστολής, uptime, λειτουργικό και πυρήνας. Κάθε κάρτα έχει γράφημα με το ιστορικό των τελευταίων λεπτών.

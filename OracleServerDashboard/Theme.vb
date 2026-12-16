@@ -86,6 +86,17 @@ Public Module Theme
         Return b
     End Function
 
+    ''' <summary>Square button with only an icon; the label goes in the tooltip and for screen readers.</summary>
+    Public Function IconButton(glyph As String, tip As String, Optional kind As ButtonKind = ButtonKind.Ghost) As Button
+        Dim b = MakeButton("", kind, glyph)
+        b.Padding = New Padding(5, 3, 5, 3)
+        b.Margin = New Padding(0, 0, 4, 0)
+        b.AccessibleName = tip
+        Dim t As New ToolTip()
+        t.SetToolTip(b, tip)
+        Return b
+    End Function
+
     Public Sub ApplyKind(b As Button, kind As ButtonKind)
         b.FlatAppearance.BorderSize = 1
         Select Case kind

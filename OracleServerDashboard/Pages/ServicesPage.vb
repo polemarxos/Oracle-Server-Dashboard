@@ -8,9 +8,9 @@ Public Class ServicesPage
 
     Private _services As New List(Of ServiceUnit)
     Private _loaded As Boolean
-    Private ReadOnly txtFilter As TextBox = SearchBox("Αναζήτηση υπηρεσίας", 240)
+    Private ReadOnly txtFilter As TextBox = SearchBox("Αναζήτηση υπηρεσίας", 220)
     Private ReadOnly chkActive As New CheckBox() With {.Text = "Μόνο ενεργές και failed", .AutoSize = True, .Checked = True, .Margin = New Padding(0, 4, 10, 0), .BackColor = Theme.Surface}
-    Private ReadOnly btnRefresh As Button = MakeButton("Ανανέωση", ButtonKind.Ghost, IcoRefresh)
+    Private ReadOnly btnRefresh As Button = IconButton(IcoRefresh, "Ανανέωση λίστας")
     Private ReadOnly btnStart As Button = MakeButton("Εκκίνηση", ButtonKind.Secondary, IcoPlay)
     Private ReadOnly btnStop As Button = MakeButton("Διακοπή", ButtonKind.Secondary, IcoStop)
     Private ReadOnly btnRestart As Button = MakeButton("Επανεκκίνηση", ButtonKind.Secondary, IcoRefresh)
