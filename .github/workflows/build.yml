@@ -43,8 +43,8 @@ jobs:
           $common = @("OracleServerDashboard/OracleServerDashboard.vbproj", "-c", "Release", "-r", "win-x64", "-p:PublishSingleFile=true",
                       "-p:Version=$v", "-p:AssemblyVersion=$v.0", "-p:FileVersion=$v.0")
           dotnet restore OracleServerDashboard/OracleServerDashboard.vbproj -r win-x64 --locked-mode
-          dotnet publish @common --self-contained false -o out/fd
-          dotnet publish @common --self-contained true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o out/sc
+          dotnet publish @common --self-contained false -p:Edition=fd -o out/fd
+          dotnet publish @common --self-contained true -p:Edition=standalone -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o out/sc
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item out/fd/OracleServerDashboard.exe dist/OracleServerDashboard.exe
           Copy-Item out/sc/OracleServerDashboard.exe dist/OracleServerDashboard-standalone.exe
@@ -66,6 +66,7 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
       VERSION: ${{ needs.build.outputs.version }}
     steps:
       - uses: actions/checkout@v4
@@ -79,6 +80,17 @@ jobs:
           if gh release view "$VERSION" >/dev/null 2>&1; then
             echo "Release $VERSION already exists, nothing to do."
             exit 0
+          fi
+          # Sign the checksums when the repository has the secret UPDATE_SIGNING_KEY (ECDSA P-256, PEM).
+          # The app then accepts only updates whose SHA256SUMS.txt carries a valid signature.
+          if [ -n "$UPDATE_SIGNING_KEY" ]; then
+            umask 077
+            printf '%s\n' "$UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/signing.pem"
+            openssl dgst -sha256 -sign "$RUNNER_TEMP/signing.pem" -out dist/SHA256SUMS.txt.sig dist/SHA256SUMS.txt
+            rm -f "$RUNNER_TEMP/signing.pem"
+            echo "SHA256SUMS.txt signed."
+          else
+            echo "No UPDATE_SIGNING_KEY secret: release is not signed (the app checks SHA-256 only)."
           fi
           # Release text = this version's section of CHANGELOG.md
           awk -v v="$VERSION" '$0 ~ "^## "v"( |$)" {f=1; next} /^## / {f=0} f' CHANGELOG.md > notes.md

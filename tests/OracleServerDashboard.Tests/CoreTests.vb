@@ -479,3 +479,74 @@ Public Class ToolsTests
     End Sub
 
 End Class
+
+Public Class UpdateTests
+
+    <Theory>
+    <InlineData("1.2.1", "1.3.0", True)>
+    <InlineData("1.2.1", "v1.3.0", True)>
+    <InlineData("1.9.0", "1.10.0", True)>
+    <InlineData("1.3.0", "1.3.0", False)>
+    <InlineData("1.3.0", "1.2.9", False)>
+    <InlineData("1.3.0", "nightly", False)>
+    Public Sub Compares_versions_numerically(current As String, tag As String, newer As Boolean)
+        Assert.Equal(newer, UpdateInfo.IsNewer(Version.Parse(current), tag))
+    End Sub
+
+    <Fact>
+    Public Sub Assembly_version_with_revision_is_not_older_than_same_tag()
+        Assert.False(UpdateInfo.IsNewer(New Version(1, 3, 0, 0), "1.3.0"))
+    End Sub
+
+    Private Const Release As String = "{""tag_name"":""1.3.0"",""body"":""- Νέο\n\n**Λήψη:** κάτι"",""html_url"":""https://github.com/polemarxos/Oracle-Server-Dashboard/releases/tag/1.3.0"",""assets"":[" &
+        "{""name"":""OracleServerDashboard.exe"",""browser_download_url"":""https://github.com/polemarxos/Oracle-Server-Dashboard/releases/download/1.3.0/OracleServerDashboard.exe""}," &
+        "{""name"":""SHA256SUMS.txt"",""browser_download_url"":""https://github.com/polemarxos/Oracle-Server-Dashboard/releases/download/1.3.0/SHA256SUMS.txt""}," &
+        "{""name"":""OracleServerDashboard-standalone.exe"",""browser_download_url"":""https://evil.example/x.exe""}]}"
+
+    <Fact>
+    Public Sub Parses_release_and_keeps_only_this_repos_downloads()
+        Dim r = UpdateInfo.ParseRelease(Release)
+        Assert.Equal(New Version(1, 3, 0), r.Version)
+        Assert.True(r.Assets.ContainsKey("OracleServerDashboard.exe"))
+        Assert.True(r.Assets.ContainsKey("SHA256SUMS.txt"))
+        Assert.False(r.Assets.ContainsKey("OracleServerDashboard-standalone.exe"))
+        Assert.Equal("- Νέο", UpdateInfo.CleanNotes(r.Notes))
+    End Sub
+
+    <Fact>
+    Public Sub Ignores_drafts_prereleases_and_bad_tags()
+        Assert.Null(UpdateInfo.ParseRelease("{""tag_name"":""1.4.0"",""prerelease"":true,""assets"":[]}"))
+        Assert.Null(UpdateInfo.ParseRelease("{""tag_name"":""1.4.0"",""draft"":true,""assets"":[]}"))
+        Assert.Null(UpdateInfo.ParseRelease("{""tag_name"":""latest"",""assets"":[]}"))
+    End Sub
+
+    <Fact>
+    Public Sub Parses_checksum_file_like_the_workflow_writes_it()
+        Dim h = New String("a"c, 64)
+        Dim d = UpdateInfo.ParseSums(h & "  OracleServerDashboard.exe" & vbCrLf & "junk" & vbCrLf & New String("B"c, 64) & " *OracleServerDashboard-standalone.exe")
+        Assert.Equal(h, d("OracleServerDashboard.exe"))
+        Assert.Equal(New String("b"c, 64), d("OracleServerDashboard-standalone.exe"))
+    End Sub
+
+    <Fact>
+    Public Sub Edition_picks_the_same_kind_of_exe()
+        Assert.Equal("OracleServerDashboard.exe", UpdateInfo.AssetNameFor("fd"))
+        Assert.Equal("OracleServerDashboard-standalone.exe", UpdateInfo.AssetNameFor("standalone"))
+    End Sub
+
+    <Fact>
+    Public Sub Signature_check_accepts_only_the_right_key_and_data()
+        Using key = Security.Cryptography.ECDsa.Create(Security.Cryptography.ECCurve.NamedCurves.nistP256),
+              other = Security.Cryptography.ECDsa.Create(Security.Cryptography.ECCurve.NamedCurves.nistP256)
+            Dim data = Text.Encoding.UTF8.GetBytes("abc  OracleServerDashboard.exe" & vbLf)
+            Dim sig = key.SignData(data, Security.Cryptography.HashAlgorithmName.SHA256, Security.Cryptography.DSASignatureFormat.Rfc3279DerSequence)
+            Dim pub = key.ExportSubjectPublicKeyInfoPem()
+            Assert.True(UpdateInfo.VerifySignature(data, sig, pub))
+            Assert.False(UpdateInfo.VerifySignature(Text.Encoding.UTF8.GetBytes("tampered"), sig, pub))
+            Assert.False(UpdateInfo.VerifySignature(data, sig, other.ExportSubjectPublicKeyInfoPem()))
+            Assert.False(UpdateInfo.VerifySignature(data, sig, ""))
+            Assert.False(UpdateInfo.VerifySignature(data, {1, 2, 3}, pub))
+        End Using
+    End Sub
+
+End Class

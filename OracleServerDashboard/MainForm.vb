@@ -33,6 +33,8 @@ Public Class MainForm
     Private ReadOnly btnTerminal As Button = MakeButton("Τερματικό", ButtonKind.Secondary, IcoCommand)
     Private ReadOnly btnDesktop As Button = MakeButton("Επιφάνεια εργασίας", ButtonKind.Secondary, IcoDesktop)
     Private ReadOnly btnMore As Button = MakeButton("", ButtonKind.Ghost, IcoMore)
+    Private ReadOnly btnUpdate As Button = MakeButton("Νέα έκδοση", ButtonKind.Primary, IcoDownload)
+    Private _update As ReleaseInfo
     Private ReadOnly menuMore As New ContextMenuStrip()
     Private ReadOnly miEdit As New ToolStripMenuItem("Ρυθμίσεις server…")
     Private ReadOnly miDelete As New ToolStripMenuItem("Διαγραφή server")
@@ -136,7 +138,9 @@ Public Class MainForm
         btnDesktop.Margin = New Padding(0, 3, 6, 0)
         btnMore.Margin = New Padding(0, 3, 0, 0)
         btnMore.Padding = New Padding(4, 3, 4, 3)
-        rightFlow.Controls.AddRange({btnTerminal, btnDesktop, btnMore})
+        btnUpdate.Margin = New Padding(0, 3, 12, 0)
+        btnUpdate.Visible = False
+        rightFlow.Controls.AddRange({btnUpdate, btnTerminal, btnDesktop, btnMore})
         headGrid.Controls.Add(leftFlow, 0, 0)
         headGrid.Controls.Add(rightFlow, 1, 0)
         header.Controls.Add(headGrid)
@@ -150,6 +154,7 @@ Public Class MainForm
         menuMore.Items.Add(miEdit)
         menuMore.Items.Add(miDelete)
         menuMore.Items.Add(New ToolStripSeparator())
+        menuMore.Items.Add("Έλεγχος για ενημερώσεις", Nothing, Async Sub() Await CheckUpdateAsync(True))
         menuMore.Items.Add("Σχετικά", Nothing, Sub() ShowAbout())
         menuMore.Items.Add("Έξοδος", Nothing, Sub() ExitApp())
         AddHandler miEdit.Click, Sub() EditProfile()
@@ -160,6 +165,7 @@ Public Class MainForm
         AddHandler cboServer.SelectedIndexChanged, Sub() UpdateHeader()
         AddHandler btnTerminal.Click, Sub() OpenTerminal()
         AddHandler btnDesktop.Click, Async Sub() Await OpenDesktopAsync()
+        AddHandler btnUpdate.Click, Sub() ShowUpdate()
 
         ' Navigation (Dock=Top items are added bottom-up)
         AddHandler nav.Paint, Sub(s, e)
@@ -566,6 +572,51 @@ Public Class MainForm
             btnDesktop.Enabled = _session IsNot Nothing
         End Try
     End Function
+
+    ' ================= self-update =================
+
+    Protected Overrides Async Sub OnShown(e As EventArgs)
+        MyBase.OnShown(e)
+        Await Task.Delay(3000)
+        Await CheckUpdateAsync(False)
+    End Sub
+
+    ''' <summary>Asks GitHub for a newer release. Quiet at start-up; with messages when the user asked.</summary>
+    Private Async Function CheckUpdateAsync(userAsked As Boolean) As Task
+        Try
+            _update = Await Updater.CheckAsync(CancellationToken.None)
+        Catch ex As Exception
+            If userAsked Then MessageBox.Show(Me, "Δεν ήταν δυνατός ο έλεγχος για ενημερώσεις: " & ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning)
+            Return
+        End Try
+        If IsDisposed Then Return
+        btnUpdate.Visible = _update IsNot Nothing
+        If _update IsNot Nothing Then
+            btnUpdate.Text = "Νέα έκδοση " & _update.Version.ToString(3)
+            If userAsked Then ShowUpdate()
+        ElseIf userAsked Then
+            MessageBox.Show(Me, $"Έχετε την πιο πρόσφατη έκδοση ({Updater.CurrentVersion.ToString(3)}).", Text, MessageBoxButtons.OK, MessageBoxIcon.Information)
+        End If
+    End Function
+
+    Private Sub ShowUpdate()
+        If _update Is Nothing Then Return
+        If pageCommands.IsBusy Then
+            MessageBox.Show(Me, "Τρέχει μια εντολή στη σελίδα Εντολές. Περιμένετε να τελειώσει πριν από την ενημέρωση.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return
+        End If
+        Dim exe As String
+        Using f As New UpdateForm(_update)
+            If f.ShowDialog(Me) <> DialogResult.OK Then Return
+            exe = f.InstalledExe
+        End Using
+        Try
+            Updater.StartUpdated(exe)
+        Catch ex As Exception
+            MessageBox.Show(Me, "Η νέα έκδοση εγκαταστάθηκε, αλλά δεν ξεκίνησε αυτόματα. Ανοίξτε την εφαρμογή ξανά." & Environment.NewLine & ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information)
+        End Try
+        ExitApp()
+    End Sub
 
     ' ================= window & tray =================
 
