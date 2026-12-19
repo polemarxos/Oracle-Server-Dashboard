@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Sample add-on for Oracle Server Dashboard. Build, then zip addon.json + HelloAddon.dll (see docs/ADDONS.md). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>HelloAddon</RootNamespace>
+    <AssemblyName>HelloAddon</AssemblyName>
+    <OptionStrict>On</OptionStrict>
+    <OptionInfer>On</OptionInfer>
+    <Version>1.0.0</Version>
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The SDK comes from the app at run time: reference it, but don't copy it into the add-on. -->
+    <ProjectReference Include="..\..\OracleServerDashboard.Addons\OracleServerDashboard.Addons.vbproj">
+      <Private>false</Private>
+    </ProjectReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Import Include="OracleServerDashboard.Addons" />
+    <Import Include="System.Drawing" />
+    <Import Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="addon.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

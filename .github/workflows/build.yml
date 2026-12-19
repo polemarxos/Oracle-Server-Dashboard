@@ -49,6 +49,12 @@ jobs:
           Copy-Item out/fd/OracleServerDashboard.exe dist/OracleServerDashboard.exe
           Copy-Item out/sc/OracleServerDashboard.exe dist/OracleServerDashboard-standalone.exe
           Compress-Archive -Path dist/OracleServerDashboard.exe, README.md, CHANGELOG.md -DestinationPath dist/OracleServerDashboard-win-x64.zip
+          # Add-on SDK (for add-on authors) and the sample add-on, packaged as an installable zip
+          dotnet build OracleServerDashboard.Addons/OracleServerDashboard.Addons.vbproj -c Release
+          Copy-Item OracleServerDashboard.Addons/bin/Release/net10.0-windows/OracleServerDashboard.Addons.dll dist/
+          Copy-Item OracleServerDashboard.Addons/bin/Release/net10.0-windows/OracleServerDashboard.Addons.xml dist/
+          dotnet build samples/HelloAddon/HelloAddon.vbproj -c Release
+          Compress-Archive -Path samples/HelloAddon/bin/Release/net10.0-windows/addon.json, samples/HelloAddon/bin/Release/net10.0-windows/HelloAddon.dll -DestinationPath dist/HelloAddon.zip
           Push-Location dist
           Get-ChildItem -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content -Encoding ascii SHA256SUMS.txt
           Pop-Location

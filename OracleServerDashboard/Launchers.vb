@@ -2,6 +2,9 @@ Option Strict On
 Option Explicit On
 
 Imports System.IO
+Imports System.Security.AccessControl
+Imports System.Security.Cryptography
+Imports System.Security.Principal
 Imports OracleServerDashboard.Core
 
 ''' <summary>Starts Windows' own tools: the OpenSSH terminal and Remote Desktop.</summary>
@@ -40,7 +43,7 @@ Public Module Launchers
             "-o", "StrictHostKeyChecking=yes",
             "-o", "ServerAliveInterval=30"}
         If p.Auth = AuthMode.PrivateKey Then
-            sshArgs.AddRange({"-i", p.KeyPath, "-o", "IdentitiesOnly=yes"})
+            sshArgs.AddRange({"-i", PrivateKeyForOpenSsh(p.KeyPath), "-o", "IdentitiesOnly=yes"})
         End If
         sshArgs.Add(p.User & "@" & p.Host.Trim())
 
@@ -59,6 +62,76 @@ Public Module Launchers
             psi.ArgumentList.Add(a)
         Next
         Process.Start(psi)?.Dispose()
+    End Sub
+
+    ' ---------------- private key for Windows OpenSSH ----------------
+
+    Private Function KeysDir() As String
+        Return Path.Combine(Path.GetDirectoryName(ProfileStore.DefaultPath()), "keys")
+    End Function
+
+    Private Function KeyCopyPath(keyPath As String) As String
+        Dim id = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(keyPath).ToLowerInvariant()))).Substring(0, 16).ToLowerInvariant()
+        Return Path.Combine(KeysDir(), id & ".key")
+    End Function
+
+    ''' <summary>
+    ''' Windows OpenSSH refuses a private key that other users can read ("UNPROTECTED PRIVATE KEY FILE"),
+    ''' which is how keys usually are after a download. Instead of changing the user's own file, the
+    ''' terminal gets a private copy that only the current Windows user (and SYSTEM) can open.
+    ''' The copy is written only when it is missing or the original key changed.
+    ''' </summary>
+    Public Function PrivateKeyForOpenSsh(keyPath As String) As String
+        If String.IsNullOrWhiteSpace(keyPath) OrElse Not File.Exists(keyPath) Then
+            Throw New InvalidOperationException("Δεν βρέθηκε το αρχείο κλειδιού: " & keyPath)
+        End If
+        Dim data = File.ReadAllBytes(keyPath)
+        Dim dest = KeyCopyPath(keyPath)
+        If File.Exists(dest) Then
+            Try
+                If File.ReadAllBytes(dest).AsSpan().SequenceEqual(data) Then Return dest
+            Catch ex As IOException
+            End Try
+            File.Delete(dest)
+        End If
+
+        Dim user = WindowsIdentity.GetCurrent().User
+        Dim system As New SecurityIdentifier(WellKnownSidType.LocalSystemSid, Nothing)
+
+        Dim dirSec As New DirectorySecurity()
+        dirSec.SetAccessRuleProtection(True, False)
+        For Each sid In {user, system}
+            dirSec.AddAccessRule(New FileSystemAccessRule(sid, FileSystemRights.FullControl,
+                                 InheritanceFlags.ContainerInherit Or InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow))
+        Next
+        Dim dirInfo As New DirectoryInfo(KeysDir())
+        If dirInfo.Exists Then
+            dirInfo.SetAccessControl(dirSec)
+        Else
+            dirInfo.Create(dirSec)
+        End If
+
+        ' The file is created with its final permissions, so it is never readable by others, not even briefly.
+        Dim fileSec As New FileSecurity()
+        fileSec.SetAccessRuleProtection(True, False)
+        fileSec.SetOwner(user)
+        For Each sid In {user, system}
+            fileSec.AddAccessRule(New FileSystemAccessRule(sid, FileSystemRights.FullControl, AccessControlType.Allow))
+        Next
+        Using fs = New FileInfo(dest).Create(FileMode.CreateNew, FileSystemRights.Write Or FileSystemRights.ReadData, FileShare.None, 4096, FileOptions.None, fileSec)
+            fs.Write(data, 0, data.Length)
+        End Using
+        Return dest
+    End Function
+
+    ''' <summary>Removes the terminal's copy of a key (when its server is deleted from the app).</summary>
+    Public Sub ForgetKeyCopy(keyPath As String)
+        If String.IsNullOrWhiteSpace(keyPath) Then Return
+        Try
+            Dim f = KeyCopyPath(keyPath)
+            If File.Exists(f) Then File.Delete(f)
+        Catch
+        End Try
     End Sub
 
     ''' <summary>Opens Remote Desktop to the local end of the SSH tunnel.</summary>

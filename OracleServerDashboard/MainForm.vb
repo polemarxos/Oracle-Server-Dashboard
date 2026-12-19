@@ -7,7 +7,7 @@ Imports OracleServerDashboard.Core
 
 Public Class MainForm
     Inherits Form
-    Implements IHost
+    Implements IHost, IAddonEnvironment
 
     ' ---- state ----
     Private ReadOnly _store As New ProfileStore(ProfileStore.DefaultPath())
@@ -44,11 +44,14 @@ Public Class MainForm
     Private ReadOnly content As New Panel() With {.Dock = DockStyle.Fill, .BackColor = Theme.Back}
     Private ReadOnly _navButtons As New Dictionary(Of PageBase, NavButton)
     Private ReadOnly pageOverview As OverviewPage
+    Private ReadOnly pageHardware As HardwarePage
     Private ReadOnly pageServices As ServicesPage
     Private ReadOnly pageCommands As CommandsPage
     Private ReadOnly pageFiles As FilesPage
     Private ReadOnly pageAlerts As AlertsPage
     Private _current As PageBase
+    Private ReadOnly _addons As New AddonManager()
+    Private ReadOnly _addonPages As New Dictionary(Of AddonPage, AddonPageHost)
 
     Private ReadOnly pollTimer As New System.Windows.Forms.Timer()
     Private ReadOnly tray As New NotifyIcon()
@@ -66,10 +69,19 @@ Public Class MainForm
         StartPosition = FormStartPosition.CenterScreen
 
         pageOverview = New OverviewPage(Me)
+        pageHardware = New HardwarePage(Me)
         pageServices = New ServicesPage(Me)
         pageCommands = New CommandsPage(Me)
         pageFiles = New FilesPage(Me)
         pageAlerts = New AlertsPage(Me)
+
+        ' Add-ons: finish pending removals/updates, then start the enabled ones (their pages go in the menu).
+        Try
+            _addons.ApplyPending()
+            _addons.LoadAll(Me)
+        Catch ex As Exception
+            ' a broken add-ons folder must never stop the app
+        End Try
 
         BuildUi()
         LoadProfiles()
@@ -154,6 +166,7 @@ Public Class MainForm
         menuMore.Items.Add(miEdit)
         menuMore.Items.Add(miDelete)
         menuMore.Items.Add(New ToolStripSeparator())
+        menuMore.Items.Add("Πρόσθετα…", Nothing, Sub() ShowAddons())
         menuMore.Items.Add("Έλεγχος για ενημερώσεις", Nothing, Async Sub() Await CheckUpdateAsync(True))
         menuMore.Items.Add("Σχετικά", Nothing, Sub() ShowAbout())
         menuMore.Items.Add("Έξοδος", Nothing, Sub() ExitApp())
@@ -173,20 +186,36 @@ Public Class MainForm
                                       e.Graphics.DrawLine(p, nav.Width - 1, 0, nav.Width - 1, nav.Height)
                                   End Using
                               End Sub
-        Dim pages As (Page As PageBase, Caption As String, Glyph As String)() = {
+        Dim pages As New List(Of (Page As PageBase, Caption As String, Glyph As String)) From {
             (pageOverview, "Επισκόπηση", IcoHome),
+            (pageHardware, "Υλικό", IcoChip),
             (pageServices, "Υπηρεσίες", IcoServices),
             (pageCommands, "Εντολές", IcoCommand),
             (pageFiles, "Αρχεία", IcoFolder),
             (pageAlerts, "Ειδοποιήσεις", IcoBell)}
-        For i = pages.Length - 1 To 0 Step -1
+        Dim builtIn = pages.Count
+        For Each entry In _addons.Entries.Where(Function(x) x.Loaded)
+            For Each ap In entry.Pages
+                Dim host As New AddonPageHost(Me, ap)
+                _addonPages(ap) = host
+                pages.Add((host, ap.Title, ap.Glyph))
+            Next
+        Next
+        ' Dock=Top items are added bottom-up.
+        For i = pages.Count - 1 To 0 Step -1
             Dim pg = pages(i).Page
             Dim nb As New NavButton(pages(i).Caption, pages(i).Glyph)
             AddHandler nb.Click, Sub() ShowPage(pg)
             _navButtons(pg) = nb
             nav.Controls.Add(nb)
             content.Controls.Add(pg)
+            If i = builtIn Then
+                nav.Controls.Add(New Label() With {.Text = "ΠΡΟΣΘΕΤΑ", .Dock = DockStyle.Top, .Height = 34, .ForeColor = Theme.Muted,
+                                                   .Font = New Font(Theme.UiFont.FontFamily, 7.5F, FontStyle.Bold), .TextAlign = ContentAlignment.BottomLeft,
+                                                   .Padding = New Padding(20, 0, 0, 4)})
+            End If
         Next
+        nav.AutoScroll = True
         Dim version = GetType(MainForm).Assembly.GetName().Version
         nav.Controls.Add(New Label() With {.Dock = DockStyle.Bottom, .Height = 30, .ForeColor = Theme.Muted, .TextAlign = ContentAlignment.MiddleLeft,
                                            .Padding = New Padding(18, 0, 0, 0), .Text = $"Έκδοση {version.Major}.{version.Minor}.{version.Build}"})
@@ -311,6 +340,10 @@ Public Class MainForm
         If MessageBox.Show(Me, $"Διαγραφή του «{p.Name}» από την εφαρμογή;{Environment.NewLine}Ο ίδιος ο server δεν επηρεάζεται.", Text,
                            MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then Return
         If _active Is p Then Disconnect()
+        ' Remove the terminal's private copy of the key, unless another server uses the same key.
+        If p.Auth = AuthMode.PrivateKey AndAlso Not _profiles.Any(Function(o) o IsNot p AndAlso String.Equals(o.KeyPath, p.KeyPath, StringComparison.OrdinalIgnoreCase)) Then
+            Launchers.ForgetKeyCopy(p.KeyPath)
+        End If
         _profiles.Remove(p)
         SaveProfiles()
         RefreshProfileCombo(If(_profiles.Count > 0, _profiles(0), Nothing))
@@ -381,6 +414,7 @@ Public Class MainForm
             pg.OnConnectionChanged()
         Next
         _current?.OnShown()
+        _addons.RaiseConnectionChanged()
     End Sub
 
     ''' <summary>Called from an SSH thread the first time a server is seen.</summary>
@@ -618,6 +652,66 @@ Public Class MainForm
         ExitApp()
     End Sub
 
+    ' ================= add-ons =================
+
+    Private ReadOnly Property EnvSession As SshSession Implements IAddonEnvironment.Session
+        Get
+            Return _session
+        End Get
+    End Property
+
+    Private ReadOnly Property EnvProfile As ServerProfile Implements IAddonEnvironment.Profile
+        Get
+            Return If(_session IsNot Nothing, _active, Nothing)
+        End Get
+    End Property
+
+    Private ReadOnly Property EnvToken As CancellationToken Implements IAddonEnvironment.ConnectionToken
+        Get
+            Return _cts.Token
+        End Get
+    End Property
+
+    Private ReadOnly Property UiControl As Control Implements IAddonEnvironment.UiControl
+        Get
+            Return Me
+        End Get
+    End Property
+
+    Private Sub NotifyFromAddon(addonName As String, title As String, message As String, isProblem As Boolean) Implements IAddonEnvironment.NotifyFromAddon
+        HandleAlerts(New List(Of AlertEvent) From {New AlertEvent With {
+            .Key = "addon:" & addonName, .Title = $"{addonName}: {title}", .Message = message, .IsProblem = isProblem}})
+    End Sub
+
+    Private Sub ShowAddonPage(page As AddonPage) Implements IAddonEnvironment.ShowAddonPage
+        Dim host As AddonPageHost = Nothing
+        If page IsNot Nothing AndAlso _addonPages.TryGetValue(page, host) Then
+            ShowFromTray()
+            ShowPage(host)
+        End If
+    End Sub
+
+    Private Sub ShowAddons()
+        Dim restart As Boolean
+        Using f As New AddonsForm(_addons)
+            f.ShowDialog(Me)
+            restart = f.RestartNeeded
+        End Using
+        If Not restart Then Return
+        If MessageBox.Show(Me, "Οι αλλαγές στα πρόσθετα ισχύουν μετά από επανεκκίνηση της εφαρμογής. Επανεκκίνηση τώρα;", Text,
+                           MessageBoxButtons.YesNo, MessageBoxIcon.Question) <> DialogResult.Yes Then Return
+        If pageCommands.IsBusy Then
+            MessageBox.Show(Me, "Τρέχει μια εντολή στη σελίδα Εντολές. Κάντε επανεκκίνηση όταν τελειώσει.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return
+        End If
+        Try
+            Updater.StartUpdated(Environment.ProcessPath)
+        Catch ex As Exception
+            MessageBox.Show(Me, "Ανοίξτε την εφαρμογή ξανά: " & ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information)
+        End Try
+        ExitApp()
+    End Sub
+
     ' ================= window & tray =================
 
     Private Sub ShowFromTray()
@@ -649,6 +743,7 @@ Public Class MainForm
         pollTimer.Stop()
         _showWait?.Unregister(Nothing)
         _cts.Cancel()
+        _addons.ShutdownAll()
         _session?.Dispose()
         tray.Visible = False
         tray.Dispose()

@@ -20,6 +20,10 @@ Public Module Program
                 Return
             End If
 
+            ' An error in a button handler (the app's or an add-on's) shows a message instead of closing the app.
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException)
+            AddHandler Application.ThreadException, Sub(s, e) ShowError(e.Exception)
+            AddHandler TaskScheduler.UnobservedTaskException, Sub(s, e) e.SetObserved()
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2)
             Application.EnableVisualStyles()
             Application.SetCompatibleTextRenderingDefault(False)
@@ -31,6 +35,16 @@ Public Module Program
     Private Function EventWaitHandleFor() As EventWaitHandle
         Return New EventWaitHandle(False, EventResetMode.AutoReset, "polemarxos.OracleServerDashboard.Show")
     End Function
+
+    Private Sub ShowError(ex As Exception)
+        Dim source = If(ex.TargetSite?.DeclaringType?.Assembly?.GetName().Name, "")
+        Dim fromAddon = source.Length > 0 AndAlso Not source.StartsWith("OracleServerDashboard", StringComparison.Ordinal) AndAlso
+                        Not source.StartsWith("System", StringComparison.Ordinal) AndAlso Not source.StartsWith("Microsoft", StringComparison.Ordinal) AndAlso
+                        Not source.StartsWith("Renci", StringComparison.Ordinal)
+        MessageBox.Show(If(fromAddon, "Σφάλμα στο πρόσθετο " & source & ":", "Κάτι πήγε στραβά:") & Environment.NewLine & ex.Message &
+                        Environment.NewLine & Environment.NewLine & "Η εφαρμογή συνεχίζει κανονικά.",
+                        "Oracle Server Dashboard", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+    End Sub
 
     Public Function AppIcon() As Icon
         Using s = GetType(Program).Assembly.GetManifestResourceStream("app.ico")

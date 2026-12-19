@@ -49,6 +49,8 @@ Public Module Theme
     Public Const IcoStop As String = ChrW(&HE71A)
     Public Const IcoAdd As String = ChrW(&HE710)
     Public Const IcoFile As String = ChrW(&HE7C3)
+    Public Const IcoChip As String = ChrW(&HE950)
+    Public Const IcoPuzzle As String = ChrW(&HEA86)
 
     Private Function PickFont(names As String(), size As Single) As Font
         Using installed As New InstalledFontCollection()

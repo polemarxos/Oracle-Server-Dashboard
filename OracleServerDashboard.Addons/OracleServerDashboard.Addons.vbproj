@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Add-on SDK: the only assembly add-ons compile against.
+    It holds the add-on interfaces and the app's look (Theme, Card, buttons) so add-on pages match the app.
+    Add-ons must NOT ship their own copy of this DLL; the app provides it.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>OracleServerDashboard.Addons</RootNamespace>
+    <AssemblyName>OracleServerDashboard.Addons</AssemblyName>
+    <OptionStrict>On</OptionStrict>
+    <OptionInfer>On</OptionInfer>
+    <Version>1.0.0</Version>
+    <Product>Oracle Server Dashboard Add-on SDK</Product>
+    <Company>polemarxos</Company>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);WFO5001;WFO5002;WFO1000;BC42306;BC42307;BC42309;BC42310;BC42312;BC42313;BC42314;BC42315;BC42316;BC42317;BC42318;BC42319;BC42320;BC42321</NoWarn>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Import Include="System.Drawing" />
+    <Import Include="System.Windows.Forms" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,10 @@
+{
+  "id": "hello",
+  "name": "Hello (παράδειγμα)",
+  "version": "1.0.0",
+  "author": "polemarxos",
+  "description": "Παράδειγμα πρόσθετου: εντολές, ρυθμίσεις, ειδοποιήσεις και HTTP μέσα από τούνελ SSH.",
+  "entry": "HelloAddon.dll",
+  "sdk": 1,
+  "minAppVersion": "1.4.0"
+}

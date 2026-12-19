@@ -550,3 +550,169 @@ Public Class UpdateTests
     End Sub
 
 End Class
+
+Public Class HardwareTests
+
+    Friend Const Sample As String =
+"##LSCPU
+Architecture:                aarch64
+  CPU op-mode(s):            32-bit, 64-bit
+CPU(s):                      2
+Vendor ID:                   ARM
+  Model name:                Neoverse-N1
+    Thread(s) per core:      1
+    Core(s) per cluster:     2
+L1d cache:                   128 KiB (2 instances)
+Hypervisor vendor:           KVM
+##MEM
+MemTotal:       12010000 kB
+SwapTotal:             0 kB
+##DMI
+sys_vendor=QEMU
+product_name=KVM Virtual Machine
+product_version=virt-4.2
+bios_vendor=
+##VIRT
+kvm
+##LSBLK
+NAME=""sda"" SIZE=""50010783744"" MODEL=""BlockVolume    "" ROTA=""1"" TYPE=""disk"" TRAN=""iscsi""
+NAME=""loop0"" SIZE=""1000"" MODEL="""" ROTA=""0"" TYPE=""loop"" TRAN=""""
+##LINK
+lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP>
+docker0          DOWN           02:42:ac:11:00:01 <NO-CARRIER,BROADCAST,MULTICAST,UP>
+enp0s6           UP             02:00:17:00:aa:bb <BROADCAST,MULTICAST,UP,LOWER_UP>
+##ADDR
+lo               UNKNOWN        127.0.0.1/8 ::1/128
+docker0          DOWN           172.17.0.1/16
+enp0s6           UP             10.0.0.5/24 fe80::17ff:fe00:aabb/64
+##SPEED
+docker0 -1
+enp0s6 50000
+lo 
+##GPU
+##OCI
+{""shape"": ""VM.Standard.A1.Flex"", ""canonicalRegionName"": ""eu-frankfurt-1"", ""availabilityDomain"": ""xyz:EU-FRANKFURT-1-AD-1"", ""shapeConfig"": {""ocpus"": 2.0, ""memoryInGBs"": 12.0, ""networkingBandwidthInGbps"": 2.0}}
+##END
+"
+
+    <Fact>
+    Public Sub Parses_oracle_arm_vm()
+        Dim h = Hardware.Parse(Sample)
+        Assert.Equal("aarch64", h.CpuValue("Architecture"))
+        Assert.Equal("Neoverse-N1", h.CpuModel)
+        Assert.Equal(2, h.Threads)
+        Assert.Equal("KVM", h.CpuValue("Hypervisor vendor"))
+        Assert.Equal(12010000L, h.MemTotalKb)
+        Assert.Equal("QEMU", h.Dmi("sys_vendor"))
+        Assert.False(h.Dmi.ContainsKey("bios_vendor"))
+        Assert.Equal("kvm", h.Virtualization)
+        Assert.Single(h.Disks)
+        Assert.Equal("BlockVolume", h.Disks(0).Model)
+        Assert.Equal(50010783744L, h.Disks(0).SizeBytes)
+        Assert.Equal("Δίσκος δικτύου", h.Disks(0).Kind)
+    End Sub
+
+    <Fact>
+    Public Sub Network_skips_loopback_and_lists_real_first()
+        Dim h = Hardware.Parse(Sample)
+        Assert.Equal({"enp0s6", "docker0"}, h.Network.Select(Function(n) n.Name).ToArray())
+        Assert.Equal({"10.0.0.5/24"}, h.Network(0).Addresses.ToArray())
+        Assert.Equal(50000, h.Network(0).SpeedMbps)
+        Assert.Equal(0, h.Network(1).SpeedMbps)
+        Assert.Equal("02:00:17:00:aa:bb", h.Network(0).Mac)
+    End Sub
+
+    <Fact>
+    Public Sub Reads_oracle_shape()
+        Dim h = Hardware.Parse(Sample)
+        Assert.True(h.IsOracleCloud)
+        Assert.Equal("VM.Standard.A1.Flex", h.OciShape)
+        Assert.Equal(2.0, h.OciOcpus)
+        Assert.Equal(12.0, h.OciMemoryGb)
+        Assert.Equal("eu-frankfurt-1", h.OciRegion)
+        Assert.Equal("Ampere ARM", Hardware.DescribeShape(h.OciShape))
+    End Sub
+
+    <Fact>
+    Public Sub Not_oracle_when_metadata_missing_or_html()
+        Dim h = Hardware.Parse(Sample.Replace("{""shape""", "<html>{""shape"""))
+        Assert.False(h.IsOracleCloud)
+    End Sub
+
+    <Fact>
+    Public Sub Real_linux_hardware_command_parses()
+        If Not OperatingSystem.IsLinux() Then Return
+        Dim psi As New Diagnostics.ProcessStartInfo("/bin/sh", {"-c", Hardware.Command}) With {.RedirectStandardOutput = True, .UseShellExecute = False}
+        Dim output As String
+        Using p = Diagnostics.Process.Start(psi)
+            output = p.StandardOutput.ReadToEnd()
+            p.WaitForExit()
+        End Using
+        Dim h = Hardware.Parse(output)
+        Assert.True(h.MemTotalKb > 0)
+    End Sub
+
+End Class
+
+Public Class AddonManifestTests
+
+    Private Const Good As String = "{ ""id"": ""ws-command"", ""name"": ""WS Command"", ""version"": ""1.2.0"", ""author"": ""polemarxos"", ""description"": ""Server control"", ""entry"": ""WsCommand.dll"", ""sdk"": 1, ""minAppVersion"": ""1.4.0"", }"
+
+    <Fact>
+    Public Sub Parses_valid_manifest_with_trailing_comma()
+        Dim m = AddonManifests.Parse(Good)
+        Assert.Equal("ws-command", m.Id)
+        Assert.Equal("WS Command", m.Name)
+        Assert.Equal(New Version(1, 2, 0), m.Version)
+        Assert.Equal("WsCommand.dll", m.Entry)
+        Assert.Equal(1, m.Sdk)
+        Assert.Equal(New Version(1, 4, 0), m.MinAppVersion)
+    End Sub
+
+    <Theory>
+    <InlineData("""id"": ""ws-command""", """id"": ""WS Command""")>
+    <InlineData("""id"": ""ws-command""", """id"": ""../x""")>
+    <InlineData("""entry"": ""WsCommand.dll""", """entry"": ""..\\evil.dll""")>
+    <InlineData("""entry"": ""WsCommand.dll""", """entry"": ""sub/WsCommand.dll""")>
+    <InlineData("""entry"": ""WsCommand.dll""", """entry"": ""WsCommand.exe""")>
+    <InlineData("""version"": ""1.2.0""", """version"": ""latest""")>
+    <InlineData("""sdk"": 1", """sdk"": 0")>
+    <InlineData("""name"": ""WS Command""", """name"": """"")>
+    Public Sub Rejects_bad_fields(find As String, replacement As String)
+        Assert.Throws(Of FormatException)(Function() AddonManifests.Parse(Good.Replace(find, replacement)))
+    End Sub
+
+    <Fact>
+    Public Sub Rejects_non_json()
+        Assert.Throws(Of FormatException)(Function() AddonManifests.Parse("not json"))
+    End Sub
+
+    <Fact>
+    Public Sub Compatibility_checks_sdk_and_app_version()
+        Dim m = AddonManifests.Parse(Good)
+        Assert.Null(AddonManifests.Incompatibility(m, New Version(1, 4, 0, 0), 1))
+        Assert.NotNull(AddonManifests.Incompatibility(m, New Version(1, 3, 1), 1))
+        Assert.NotNull(AddonManifests.Incompatibility(AddonManifests.Parse(Good.Replace("""sdk"": 1", """sdk"": 2")), New Version(9, 0, 0), 1))
+    End Sub
+
+    <Fact>
+    Public Sub Finds_root_of_flat_or_nested_zip()
+        Assert.Equal("", AddonManifests.FindRoot({"addon.json", "WsCommand.dll"}))
+        Assert.Equal("WsCommand/", AddonManifests.FindRoot({"WsCommand/", "WsCommand/addon.json", "WsCommand/WsCommand.dll"}))
+        Assert.Null(AddonManifests.FindRoot({"WsCommand.dll"}))
+        Assert.Null(AddonManifests.FindRoot({"a/addon.json", "b/addon.json"}))
+        Assert.Null(AddonManifests.FindRoot({"a/b/addon.json"}))
+    End Sub
+
+    <Fact>
+    Public Sub Maps_entries_safely()
+        Dim sep = IO.Path.DirectorySeparatorChar
+        Assert.Equal("WsCommand.dll", AddonManifests.MapEntry("WsCommand/WsCommand.dll", "WsCommand/"))
+        Assert.Equal("lib" & sep & "x.dll", AddonManifests.MapEntry("lib\x.dll", ""))
+        Assert.Null(AddonManifests.MapEntry("Other/x.dll", "WsCommand/"))
+        Assert.Null(AddonManifests.MapEntry("WsCommand/../evil.dll", "WsCommand/"))
+        Assert.Null(AddonManifests.MapEntry("C:/evil.dll", ""))
+        Assert.Null(AddonManifests.MapEntry("WsCommand/sub/", "WsCommand/"))
+    End Sub
+
+End Class

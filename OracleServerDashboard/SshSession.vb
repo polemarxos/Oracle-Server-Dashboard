@@ -35,7 +35,7 @@ Public NotInheritable Class SshSession
     Private ReadOnly _connectLock As New Object()
     Private _client As SshClient
     Private _sftp As SftpClient
-    Private _forward As ForwardedPortLocal
+    Private ReadOnly _forwards As New Dictionary(Of String, ForwardedPortLocal)(StringComparer.OrdinalIgnoreCase)
     Private _hostKeyError As Exception
     Private _disposed As Boolean
 
@@ -119,23 +119,27 @@ Public NotInheritable Class SshSession
         End Try
     End Sub
 
-    ' ---------------- desktop tunnel ----------------
+    ' ---------------- tunnels (desktop, add-ons) ----------------
 
     ''' <summary>
-    ''' Forwards a local port on 127.0.0.1 to a port on the server's own localhost through SSH.
-    ''' Returns the local port. Nothing is opened on the internet side.
+    ''' Forwards a local port on 127.0.0.1 to remoteHost:remotePort as seen from the server, through SSH.
+    ''' Returns the local port. The same target reuses its tunnel. Nothing is opened on the internet side.
     ''' </summary>
-    Public Function StartTunnel(remotePort As Integer) As Integer
+    Public Function StartTunnel(remotePort As Integer, Optional remoteHost As String = "127.0.0.1") As Integer
+        If remotePort < 1 OrElse remotePort > 65535 Then Throw New ArgumentOutOfRangeException(NameOf(remotePort))
+        If String.IsNullOrWhiteSpace(remoteHost) Then remoteHost = "127.0.0.1"
         SyncLock _connectLock
             Dim client = GetClientLocked()
-            If _forward IsNot Nothing AndAlso _forward.IsStarted Then Return CInt(_forward.BoundPort)
-            Dim fp As New ForwardedPortLocal("127.0.0.1", 0UI, "127.0.0.1", CUInt(remotePort))
+            Dim key = remoteHost.Trim() & ":" & remotePort
+            Dim existing As ForwardedPortLocal = Nothing
+            If _forwards.TryGetValue(key, existing) AndAlso existing.IsStarted Then Return CInt(existing.BoundPort)
+            Dim fp As New ForwardedPortLocal("127.0.0.1", 0UI, remoteHost.Trim(), CUInt(remotePort))
             AddHandler fp.Exception, Sub(s, e)
-                                         ' a broken RDP stream should not crash the app
+                                         ' a broken stream through the tunnel should not crash the app
                                      End Sub
             client.AddForwardedPort(fp)
             fp.Start()
-            _forward = fp
+            _forwards(key) = fp
             Return CInt(fp.BoundPort)
         End SyncLock
     End Function
@@ -260,13 +264,13 @@ Public NotInheritable Class SshSession
     End Sub
 
     Private Sub DisposeClientLocked()
-        If _forward IsNot Nothing Then
+        For Each fp In _forwards.Values
             Try
-                _forward.Stop()
+                fp.Stop()
             Catch
             End Try
-            _forward = Nothing
-        End If
+        Next
+        _forwards.Clear()
         Dim c = _client
         _client = Nothing
         If c Is Nothing Then Return
