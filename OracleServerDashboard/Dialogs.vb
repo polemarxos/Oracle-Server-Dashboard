@@ -145,3 +145,51 @@ Public Class DesktopSetupForm
     End Function
 
 End Class
+
+''' <summary>GitHub token for add-on updates from private repositories.</summary>
+Public Class GitHubTokenForm
+    Inherits DialogBase
+
+    Private ReadOnly txt As New TextBox() With {.Width = 460, .UseSystemPasswordChar = True, .BorderStyle = BorderStyle.FixedSingle, .Margin = New Padding(0, 0, 0, 6)}
+    Private ReadOnly chkClear As New CheckBox() With {.Text = "Σβήσιμο του αποθηκευμένου κλειδιού", .AutoSize = True}
+
+    ''' <summary>The new token, or "" to delete it.</summary>
+    Public Property Token As String = ""
+
+    Public Sub New(hasToken As Boolean)
+        MyBase.New("Κλειδί GitHub για πρόσθετα", "Αποθήκευση")
+        Dim head = AddLabel("Κλειδί GitHub για ενημερώσεις από ιδιωτικά repos")
+        head.Font = Theme.UiFontBold
+        AddLabel("Χρειάζεται μόνο όταν ένα πρόσθετο ενημερώνεται από ιδιωτικό repo. Φτιάξτε ένα fine-grained token στο GitHub:" & Environment.NewLine &
+                 "Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token." & Environment.NewLine &
+                 "• Repository access: Only select repositories → τα repos των πρόσθετων" & Environment.NewLine &
+                 "• Permissions → Repository permissions → Contents: Read-only" & Environment.NewLine &
+                 "• Λήξη: όποια θέλετε (όταν λήξει, βάζετε νέο εδώ)", True, 460)
+        AddLabel("Το κλειδί αποθηκεύεται κρυπτογραφημένο για τον λογαριασμό σας στα Windows και στέλνεται μόνο στο api.github.com.", True, 460)
+        If hasToken Then txt.PlaceholderText = "υπάρχει αποθηκευμένο — γράψτε νέο για να το αλλάξετε"
+        Content.Controls.Add(txt)
+        chkClear.Visible = hasToken
+        Content.Controls.Add(chkClear)
+        AddButtons()
+        AddHandler chkClear.CheckedChanged, Sub() txt.Enabled = Not chkClear.Checked
+    End Sub
+
+    Protected Overrides Function ValidateAndApply() As Boolean
+        If chkClear.Checked Then
+            Token = ""
+            Return True
+        End If
+        Dim t = txt.Text.Trim()
+        If t.Length = 0 Then
+            Warn("Γράψτε το κλειδί.", txt)
+            Return False
+        End If
+        If t.IndexOfAny({" "c, ControlChars.Cr, ControlChars.Lf}) >= 0 OrElse t.Length < 20 Then
+            Warn("Αυτό δεν μοιάζει με κλειδί GitHub (π.χ. github_pat_…).", txt)
+            Return False
+        End If
+        Token = t
+        Return True
+    End Function
+
+End Class

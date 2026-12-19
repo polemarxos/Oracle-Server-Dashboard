@@ -18,6 +18,8 @@ Namespace Core
         ''' <summary>Add-on API version it was built for (AddonSdk.Version).</summary>
         Public Property Sdk As Integer
         Public Property MinAppVersion As Version
+        ''' <summary>Where newer versions are published (optional "update" object). Nothing = no automatic updates.</summary>
+        Public Property Update As AddonUpdateSource
     End Class
 
     Public Module AddonManifests
@@ -40,6 +42,10 @@ Namespace Core
                     Dim v As Version = Nothing
                     If Version.TryParse(Str(r, "version"), v) Then m.Version = v
                     If Version.TryParse(Str(r, "minAppVersion"), v) Then m.MinAppVersion = v
+                    Dim upd As JsonElement
+                    If r.TryGetProperty("update", upd) AndAlso upd.ValueKind = JsonValueKind.Object Then
+                        m.Update = New AddonUpdateSource With {.Repo = Str(upd, "repo"), .Asset = Str(upd, "asset"), .TagPrefix = Str(upd, "tagPrefix")}
+                    End If
                     Dim sdk As JsonElement
                     If r.TryGetProperty("sdk", sdk) AndAlso sdk.ValueKind = JsonValueKind.Number Then m.Sdk = sdk.GetInt32()
                 End Using
@@ -51,6 +57,10 @@ Namespace Core
             If m.Version Is Nothing Then Throw New FormatException("Λείπει ή δεν είναι έγκυρη η έκδοση (version), π.χ. 1.0.0.")
             If Not EntryPattern.IsMatch(m.Entry) Then Throw New FormatException("Το entry πρέπει να είναι όνομα αρχείου .dll μέσα στο πρόσθετο, π.χ. WsCommand.dll.")
             If m.Sdk < 1 Then Throw New FormatException("Λείπει η έκδοση API (sdk).")
+            If m.Update IsNot Nothing Then
+                Dim problem = AddonUpdates.Validate(m.Update)
+                If problem IsNot Nothing Then Throw New FormatException("addon.json, update: " & problem)
+            End If
             Return m
         End Function
 

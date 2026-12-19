@@ -716,3 +716,77 @@ Public Class AddonManifestTests
     End Sub
 
 End Class
+
+Public Class AddonUpdateTests
+
+    Private Shared ReadOnly Src As New AddonUpdateSource With {.Repo = "polemarxos/Oracle-Server-Dashboard-Addons", .Asset = "WsAgora.zip", .TagPrefix = "ws-agora-"}
+    Private Const R As String = "https://github.com/polemarxos/Oracle-Server-Dashboard-Addons/releases/download/"
+    Private Const A As String = "https://api.github.com/repos/polemarxos/Oracle-Server-Dashboard-Addons/releases/assets/"
+
+    Private Shared Function Rel(tag As String, Optional assets As String = Nothing, Optional draft As Boolean = False, Optional pre As Boolean = False) As String
+        Dim assetJson = If(assets, $"{{""name"":""WsAgora.zip"",""size"":10,""url"":""{A}1"",""browser_download_url"":""{R}{tag}/WsAgora.zip"",""digest"":""sha256:{New String("c"c, 64)}""}}," &
+                            $"{{""name"":""SHA256SUMS.txt"",""url"":""{A}2"",""browser_download_url"":""{R}{tag}/SHA256SUMS.txt""}}")
+        Return $"{{""tag_name"":""{tag}"",""draft"":{draft.ToString().ToLower()},""prerelease"":{pre.ToString().ToLower()},""body"":""notes {tag}"",""assets"":[{assetJson}]}}"
+    End Function
+
+    <Fact>
+    Public Sub Picks_newest_release_of_this_addon_only()
+        Dim json = "[" & String.Join(",", {Rel("hello-9.0.0"), Rel("ws-agora-1.0.2"), Rel("ws-agora-1.1.0", draft:=True), Rel("ws-agora-1.0.10"), Rel("ws-agora-2.0.0", pre:=True), Rel("ws-agora-1.0.1")}) & "]"
+        Dim u = AddonUpdates.FindUpdate(json, Src, New Version(1, 0, 1))
+        Assert.NotNull(u)
+        Assert.Equal(New Version(1, 0, 10), u.Version)
+        Assert.Equal("ws-agora-1.0.10", u.Tag)
+        Assert.Equal(A & "1", u.ApiUrl)
+        Assert.Equal(A & "2", u.SumsApiUrl)
+        Assert.Equal(New String("c"c, 64), u.Digest)
+    End Sub
+
+    <Fact>
+    Public Sub Nothing_when_up_to_date()
+        Assert.Null(AddonUpdates.FindUpdate("[" & Rel("ws-agora-1.0.1") & "]", Src, New Version(1, 0, 1, 0)))
+    End Sub
+
+    <Fact>
+    Public Sub Skips_releases_without_zip_checksum_or_from_other_repos()
+        Dim noSum = Rel("ws-agora-1.2.0", $"{{""name"":""WsAgora.zip"",""url"":""{A}5"",""browser_download_url"":""{R}x/WsAgora.zip""}}")
+        Dim foreign = Rel("ws-agora-1.3.0", $"{{""name"":""WsAgora.zip"",""url"":""https://api.github.com/repos/evil/x/releases/assets/1"",""browser_download_url"":""https://github.com/evil/x/releases/download/a/WsAgora.zip"",""digest"":""sha256:{New String("a"c, 64)}""}}")
+        Assert.Null(AddonUpdates.FindUpdate("[" & noSum & "," & foreign & "]", Src, New Version(1, 0, 0)))
+    End Sub
+
+    <Theory>
+    <InlineData("ws-agora-1.2.3", "ws-agora-", "1.2.3")>
+    <InlineData("ws-agora-v1.2", "ws-agora-", "1.2.0")>
+    <InlineData("1.4.0", "", "1.4.0")>
+    <InlineData("hello-1.0.0", "ws-agora-", Nothing)>
+    <InlineData("ws-agora-latest", "ws-agora-", Nothing)>
+    Public Sub Reads_version_from_tag(tag As String, prefix As String, expected As String)
+        Dim v = AddonUpdates.TagVersion(tag, prefix)
+        If expected Is Nothing Then
+            Assert.Null(v)
+        Else
+            Assert.Equal(Version.Parse(expected), v)
+        End If
+    End Sub
+
+    <Fact>
+    Public Sub Expected_hash_prefers_sums_and_detects_disagreement()
+        Dim r As New AddonRelease With {.Digest = New String("c"c, 64)}
+        Assert.Equal(New String("c"c, 64), AddonUpdates.ExpectedHash(r, New String("c"c, 64) & "  WsAgora.zip", "WsAgora.zip"))
+        Assert.Equal(New String("c"c, 64), AddonUpdates.ExpectedHash(r, Nothing, "WsAgora.zip"))
+        Assert.Throws(Of InvalidOperationException)(Function() AddonUpdates.ExpectedHash(r, New String("d"c, 64) & "  WsAgora.zip", "WsAgora.zip"))
+        Assert.Throws(Of InvalidOperationException)(Function() AddonUpdates.ExpectedHash(r, New String("c"c, 64) & "  Other.zip", "WsAgora.zip"))
+        Assert.Throws(Of InvalidOperationException)(Function() AddonUpdates.ExpectedHash(New AddonRelease(), Nothing, "WsAgora.zip"))
+    End Sub
+
+    <Fact>
+    Public Sub Manifest_reads_and_checks_update_section()
+        Dim baseJson = "{""id"":""ws-agora"",""name"":""WS"",""version"":""1.0.1"",""entry"":""WsAgora.dll"",""sdk"":1,""update"":{""repo"":""REPO"",""asset"":""WsAgora.zip"",""tagPrefix"":""ws-agora-""}}"
+        Dim m = AddonManifests.Parse(baseJson.Replace("REPO", "polemarxos/Oracle-Server-Dashboard-Addons"))
+        Assert.Equal("polemarxos/Oracle-Server-Dashboard-Addons", m.Update.Repo)
+        Assert.Equal("ws-agora-", m.Update.TagPrefix)
+        Assert.Throws(Of FormatException)(Function() AddonManifests.Parse(baseJson.Replace("REPO", "https://github.com/x/y")))
+        Assert.Throws(Of FormatException)(Function() AddonManifests.Parse(baseJson.Replace("WsAgora.zip", "../x.zip")))
+        Assert.Null(AddonManifests.Parse(baseJson.Replace(",""update"":{""repo"":""REPO"",""asset"":""WsAgora.zip"",""tagPrefix"":""ws-agora-""}", "")).Update)
+    End Sub
+
+End Class

@@ -52,6 +52,8 @@ Public Class MainForm
     Private _current As PageBase
     Private ReadOnly _addons As New AddonManager()
     Private ReadOnly _addonPages As New Dictionary(Of AddonPage, AddonPageHost)
+    Private _addonCheck As AddonUpdateCheckResult
+    Private ReadOnly miAddons As New ToolStripMenuItem("Πρόσθετα…")
 
     Private ReadOnly pollTimer As New System.Windows.Forms.Timer()
     Private ReadOnly tray As New NotifyIcon()
@@ -166,7 +168,8 @@ Public Class MainForm
         menuMore.Items.Add(miEdit)
         menuMore.Items.Add(miDelete)
         menuMore.Items.Add(New ToolStripSeparator())
-        menuMore.Items.Add("Πρόσθετα…", Nothing, Sub() ShowAddons())
+        AddHandler miAddons.Click, Sub() ShowAddons()
+        menuMore.Items.Add(miAddons)
         menuMore.Items.Add("Έλεγχος για ενημερώσεις", Nothing, Async Sub() Await CheckUpdateAsync(True))
         menuMore.Items.Add("Σχετικά", Nothing, Sub() ShowAbout())
         menuMore.Items.Add("Έξοδος", Nothing, Sub() ExitApp())
@@ -613,6 +616,7 @@ Public Class MainForm
         MyBase.OnShown(e)
         Await Task.Delay(3000)
         Await CheckUpdateAsync(False)
+        Await CheckAddonUpdatesAsync()
     End Sub
 
     ''' <summary>Asks GitHub for a newer release. Quiet at start-up; with messages when the user asked.</summary>
@@ -691,9 +695,27 @@ Public Class MainForm
         End If
     End Sub
 
+    ''' <summary>Quiet check at start-up: tells the user (Ειδοποιήσεις + ⋯ menu) when add-on updates exist.</summary>
+    Private Async Function CheckAddonUpdatesAsync() As Task
+        Try
+            _addonCheck = Await AddonUpdater.CheckAsync(_addons, CancellationToken.None)
+        Catch
+            Return
+        End Try
+        If IsDisposed Then Return
+        Dim n = _addonCheck.Updates.Count
+        miAddons.Text = If(n > 0, $"Πρόσθετα… ({n} ενημέρωση" & If(n = 1, ")", "ις)"), "Πρόσθετα…")
+        If n > 0 Then
+            HandleAlerts(New List(Of AlertEvent) From {New AlertEvent With {
+                .Key = "addon-updates", .Title = "Ενημερώσεις πρόσθετων",
+                .Message = String.Join(", ", _addonCheck.Updates.Select(Function(u) $"{u.Entry.DisplayName} {u.Release.Version.ToString(3)}")) & ". ⋯ → Πρόσθετα…",
+                .IsProblem = False}})
+        End If
+    End Function
+
     Private Sub ShowAddons()
         Dim restart As Boolean
-        Using f As New AddonsForm(_addons)
+        Using f As New AddonsForm(_addons, _addonCheck)
             f.ShowDialog(Me)
             restart = f.RestartNeeded
         End Using

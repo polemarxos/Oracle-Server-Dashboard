@@ -85,7 +85,12 @@ NuGet packages the add-on uses are fine: their DLLs go in the zip next to the ad
   "description": "Control of the game server.",
   "entry": "WsCommand.dll",
   "sdk": 1,
-  "minAppVersion": "1.4.0"
+  "minAppVersion": "1.4.0",
+  "update": {
+    "repo": "polemarxos/Oracle-Server-Dashboard-Addons",
+    "asset": "WsCommand.zip",
+    "tagPrefix": "ws-command-"
+  }
 }
 ```
 
@@ -97,6 +102,7 @@ NuGet packages the add-on uses are fine: their DLLs go in the zip next to the ad
 | `entry` | file name of the DLL that contains the `IAddon` class (no folders) |
 | `sdk` | API version the add-on was built for: `AddonSdk.Version` (currently **1**) |
 | `minAppVersion` | optional; the app refuses to load the add-on if it is older |
+| `update` | optional; where new versions are published, see [Automatic updates](#automatic-updates). Apps before 1.5.0 ignore it. |
 
 ## The add-on class
 
@@ -256,6 +262,41 @@ Compress-Archive bin\Release\net10.0-windows\addon.json, bin\Release\net10.0-win
 
 Releases of the add-on can be GitHub releases of its own repo; attach the zip.
 
+## Automatic updates
+
+Add an `update` object to `addon.json` and the dashboard keeps the add-on up to date by itself — the add-on needs
+no code for it:
+
+| Field | Meaning |
+|---|---|
+| `repo` | GitHub repository `owner/name` whose **releases** carry the add-on zip. Public or private. |
+| `asset` | file name of the zip in each release, e.g. `WsCommand.zip` |
+| `tagPrefix` | the release tag is prefix + version, e.g. `ws-command-1.2.0`. Lets one repository hold several add-ons. Use `""` for plain `1.2.0` / `v1.2.0` tags. |
+
+How it works (Oracle Server Dashboard 1.5.0+):
+
+1. At start-up, and with **Έλεγχος ενημερώσεων** in ⋯ → Πρόσθετα…, the app reads the repository's releases
+   (one request per repository), keeps the tags that start with `tagPrefix`, ignores drafts and pre-releases, and
+   picks the highest version above the installed one.
+2. If there is one, it appears in Ειδοποιήσεις and in the add-on list ("Νέα έκδοση x.y.z"); **Ενημέρωση** installs it.
+3. Before installing, the zip must match a SHA-256: from the release's `SHA256SUMS.txt` (which must list the zip)
+   and/or GitHub's own digest of the file; if both exist they must agree. Then its `addon.json` must have the same
+   `id`, exactly the version of the tag, and be compatible with the app.
+4. A running add-on is replaced at the next start (the app offers to restart).
+
+So each release of the add-on needs: tag `<prefix><version>` (same version as `addon.json`), the zip, and
+preferably `SHA256SUMS.txt` with a line `<sha256>  <zip name>` (what `sha256sum` writes).
+
+### Private repositories
+
+GitHub hides private repositories from requests without a login, so the user saves a **GitHub token** once:
+⋯ → Πρόσθετα… → **Κλειδί GitHub…**. Recommended token: *fine-grained*, *Only select repositories* (the add-ons'
+repositories), permission *Contents: Read-only*, nothing else. It is stored encrypted (DPAPI) in
+`%AppData%\OracleServerDashboard\addons.json` and sent only to `api.github.com`: files are fetched through the
+release-asset API (`Accept: application/octet-stream`), and GitHub's redirect to its download host doesn't carry the
+token. Without a token, a private repository shows "ιδιωτικό repo: χρειάζεται κλειδί GitHub"; with a token that
+can't see the repository, "το κλειδί GitHub δεν έχει πρόσβαση". When the token expires, save a new one.
+
 ## Installing, updating, removing
 
 ⋯ → **Πρόσθετα…**:
@@ -281,6 +322,7 @@ added within the same version; an add-on that uses them should set `minAppVersio
 | SDK | App | Notes |
 |---|---|---|
 | 1 | 1.4.0 | First version |
+| 1 | 1.5.0 | `update` in addon.json (automatic updates, private repos with a token). No API change. |
 
 ## Checklist for a new add-on
 

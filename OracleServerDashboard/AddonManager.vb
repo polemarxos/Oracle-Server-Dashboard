@@ -71,6 +71,8 @@ Public Class AddonManager
                             If e.ValueKind = JsonValueKind.String Then _disabled.Add(e.GetString())
                         Next
                     End If
+                    Dim tok As JsonElement
+                    If doc.RootElement.TryGetProperty("githubToken", tok) AndAlso tok.ValueKind = JsonValueKind.String Then _protectedToken = tok.GetString()
                 End Using
             End If
         Catch
@@ -80,8 +82,32 @@ Public Class AddonManager
 
     Private Sub SaveState()
         Directory.CreateDirectory(Path.GetDirectoryName(_statePath))
-        File.WriteAllText(_statePath, JsonSerializer.Serialize(New With {.disabled = _disabled.OrderBy(Function(x) x).ToArray()}))
+        File.WriteAllText(_statePath, JsonSerializer.Serialize(New With {
+            .disabled = _disabled.OrderBy(Function(x) x).ToArray(),
+            .githubToken = If(_protectedToken, "")}))
     End Sub
+
+    Private _protectedToken As String
+
+    ''' <summary>
+    ''' GitHub token used to check and download add-on updates from private repositories
+    ''' (fine-grained, Contents: Read-only). Stored encrypted for the current Windows user.
+    ''' </summary>
+    Public Property GitHubToken As String
+        Get
+            Return Secret.Unprotect(If(_protectedToken, ""))
+        End Get
+        Set(value As String)
+            _protectedToken = If(String.IsNullOrWhiteSpace(value), "", Secret.Protect(value.Trim()))
+            SaveState()
+        End Set
+    End Property
+
+    Public ReadOnly Property HasGitHubToken As Boolean
+        Get
+            Return Not String.IsNullOrEmpty(_protectedToken)
+        End Get
+    End Property
 
     ''' <summary>Finishes removals and updates that waited for a restart. Call before LoadAll.</summary>
     Public Sub ApplyPending()
