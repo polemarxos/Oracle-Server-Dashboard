@@ -10,7 +10,7 @@
     <MyType>WindowsFormsWithCustomSubMain</MyType>
     <OptionStrict>On</OptionStrict>
     <OptionInfer>On</OptionInfer>
-    <Version>1.5.0</Version>
+    <Version>1.5.1</Version>
     <Product>Oracle Server Dashboard</Product>
     <Company>polemarxos</Company>
     <Description>Παρακολούθηση Linux server μέσω SSH</Description>

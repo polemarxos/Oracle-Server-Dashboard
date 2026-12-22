@@ -55,6 +55,14 @@ jobs:
           Copy-Item OracleServerDashboard.Addons/bin/Release/net10.0-windows/OracleServerDashboard.Addons.xml dist/
           dotnet build samples/HelloAddon/HelloAddon.vbproj -c Release
           Compress-Archive -Path samples/HelloAddon/bin/Release/net10.0-windows/addon.json, samples/HelloAddon/bin/Release/net10.0-windows/HelloAddon.dll -DestinationPath dist/HelloAddon.zip
+          # Installer with the standalone edition: own folder, only for the user by default (no admin).
+          # The installed copy updates itself with OracleServerDashboard-standalone.exe, like the portable one.
+          New-Item -ItemType Directory -Force setupsrc | Out-Null
+          Copy-Item out/sc/OracleServerDashboard.exe setupsrc/OracleServerDashboard.exe
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc "/DAppVersion=$v" "/DSourceDir=$PWD\setupsrc" installer/OracleServerDashboard.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
           Push-Location dist
           Get-ChildItem -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content -Encoding ascii SHA256SUMS.txt
           Pop-Location

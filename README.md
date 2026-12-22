@@ -37,7 +37,8 @@
 Από τα [Releases](../../releases):
 
 - `OracleServerDashboard.exe` — μικρό αρχείο, χρειάζεται το [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
-- `OracleServerDashboard-standalone.exe` — δουλεύει χωρίς εγκατάσταση .NET.
+- `OracleServerDashboard-Setup-x.y.z.exe` — πρόγραμμα εγκατάστασης (προτείνεται): δικός του φάκελος, μενού Έναρξη, απεγκατάσταση από τις Ρυθμίσεις, χωρίς διαχειριστή. Περιέχει την έκδοση standalone.
+- `OracleServerDashboard-standalone.exe` — δουλεύει χωρίς εγκατάσταση .NET. Βάλ' το σε δικό του φάκελο.
 
 ## Πρώτη σύνδεση (Oracle Cloud)
 
